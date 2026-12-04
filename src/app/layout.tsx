@@ -17,10 +17,22 @@ const fuenteCuerpo = Nunito_Sans({
 /** Aplica el tema guardado (o el del sistema) antes del primer pintado. */
 const TEMA_INICIAL = `(function(){try{var t=localStorage.getItem("tema");var o=t?t==="oscuro":window.matchMedia("(prefers-color-scheme: dark)").matches;document.documentElement.classList.toggle("dark",o);}catch(e){}})();`;
 
+const DESCRIPCION =
+  "Organiza un sorteo de amigo secreto: registra participantes, haz el sorteo y envía las asignaciones por correo.";
+
 export const metadata: Metadata = {
   title: "Amigo Secreto",
-  description:
-    "Organiza un sorteo de amigo secreto: registra participantes, haz el sorteo y envía las asignaciones por correo.",
+  description: DESCRIPCION,
+  applicationName: "Amigo Secreto",
+  authors: [{ name: "Francisco Donoso", url: "https://thetastydev.com/" }],
+  openGraph: {
+    type: "website",
+    locale: "es_CL",
+    siteName: "Amigo Secreto",
+    title: "Amigo Secreto",
+    description: DESCRIPCION,
+  },
+  twitter: { card: "summary", title: "Amigo Secreto", description: DESCRIPCION },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

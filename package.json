@@ -1,17 +1,24 @@
 {
-  "name": "glm_pago",
-  "version": "0.1.0",
+  "name": "amigo-secreto",
+  "version": "1.0.0",
   "private": true,
+  "description": "Sorteo de amigo secreto con envío de asignaciones por correo.",
+  "license": "MIT",
+  "author": "Francisco Donoso (https://thetastydev.com/)",
+  "engines": {
+    "node": ">=20.9"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "empaquetar": "bash scripts/empaquetar.sh"
   },
   "dependencies": {
-    "next": "16.4.3",
+    "next": "^16.4.6",
     "nodemailer": "^10.3.1",
     "react": "19.3.0",
     "react-dom": "19.3.0"
@@ -27,7 +34,7 @@
     "@types/react-dom": "^19",
     "@vitejs/plugin-react": "^6.3.0",
     "eslint": "^9",
-    "eslint-config-next": "16.4.3",
+    "eslint-config-next": "^16.4.6",
     "jsdom": "^31.0.0",
     "tailwindcss": "^4",
     "typescript": "^5",

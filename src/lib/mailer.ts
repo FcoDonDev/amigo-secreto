@@ -5,6 +5,8 @@ import type { Asignacion, Participante, RangoMonto } from "@/lib/sorteo";
 export interface OpcionesCorreo {
   /** Monto sugerido por regalo; se anuncia en el correo si está definido. */
   montoSugerido?: RangoMonto;
+  /** Nombre del evento u organizador; da contexto a quien recibe el correo. */
+  nombreEvento?: string;
 }
 
 /** Un emisor con todos sus regalos agrupados (1 en individual, K en múltiple). */
@@ -23,7 +25,7 @@ function obtenerTransporte(): Transporter {
 
   if (!host) {
     throw new Error(
-      "Falta la variable SMTP_HOST en la configuración (.env.local).",
+      "Falta la variable SMTP_HOST en la configuración del servidor.",
     );
   }
 
@@ -32,6 +34,11 @@ function obtenerTransporte(): Transporter {
     port: puerto,
     // El puerto 465 usa TLS implícito; el resto negocia con STARTTLS.
     secure: puerto === 465,
+    // Tiempos máximos para que la solicitud no quede colgada si el SMTP no
+    // responde (Passenger/Apache también cortan las solicitudes largas).
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 20_000,
     auth:
       process.env.SMTP_USER && process.env.SMTP_PASS
         ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
@@ -80,6 +87,11 @@ function escaparHtml(texto: string): string {
     .replaceAll("'", "&#39;");
 }
 
+/** Pie común de los correos: privacidad y aviso ante envíos no reconocidos. */
+export const PIE_CORREO =
+  "Tu correo se usó solo para enviarte esta asignación y no se guarda. " +
+  "Si no reconoces este sorteo, ignora este mensaje.";
+
 /**
  * Pila de fuentes del sistema: los clientes de correo no cargan fuentes web
  * de forma fiable (Gmail y Outlook las ignoran o las eliminan).
@@ -100,7 +112,7 @@ function filaNombre(nombre: string, indice: number, multiple: boolean): string {
 
 function construirCorreo(
   grupo: GrupoAsignaciones,
-  montoSugerido?: RangoMonto,
+  { montoSugerido, nombreEvento }: OpcionesCorreo = {},
 ) {
   const multiple = grupo.para.length > 1;
   const lista = grupo.para.map((p) => p.nombre).join(", ");
@@ -120,18 +132,27 @@ function construirCorreo(
     ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:16px;background-color:#fffbeb;border:1px solid #d97706;border-radius:12px;"><tr><td style="padding:14px 16px;font-family:${FUENTE_CORREO};font-size:14px;color:#475569;">Monto sugerido del regalo: <strong style="color:#0f172a;">${escaparHtml(formatearMonto(montoSugerido))}</strong></td></tr></table>`
     : "";
 
+  const cajaEvento = nombreEvento
+    ? `<p style="margin:0 0 16px;font-size:14px;color:#475569;">Sorteo: <strong style="color:#0f172a;">${escaparHtml(nombreEvento)}</strong></p>`
+    : "";
+
   return {
     from: remitente(),
     to: grupo.de.correo,
-    subject: "Tu asignación de Amigo Secreto",
+    subject: nombreEvento
+      ? `Tu asignación de Amigo Secreto: ${nombreEvento}`
+      : "Tu asignación de Amigo Secreto",
     text:
       `Hola ${grupo.de.nombre}:\n\n` +
-      `Ya se hizo el sorteo del amigo secreto.\n\n` +
+      (nombreEvento
+        ? `Ya se hizo el sorteo del amigo secreto "${nombreEvento}".\n\n`
+        : `Ya se hizo el sorteo del amigo secreto.\n\n`) +
       `${asignacionTexto}\n\n` +
       (montoSugerido
         ? `Monto sugerido del regalo: ${formatearMonto(montoSugerido)}\n\n`
         : "") +
-      `Recuerda mantener en secreto tu asignación. ¡Felices fiestas!`,
+      `Recuerda mantener en secreto tu asignación. ¡Felices fiestas!\n\n` +
+      `--\n${PIE_CORREO}`,
     html:
       `<!DOCTYPE html>` +
       `<html lang="es">` +
@@ -149,6 +170,7 @@ function construirCorreo(
       // Cuerpo
       `<tr><td style="background-color:#ffffff;padding:32px 24px;font-family:${FUENTE_CORREO};">` +
       `<p style="margin:0 0 20px;font-size:15px;color:#0f172a;">Hola <strong>${escaparHtml(grupo.de.nombre)}</strong>:</p>` +
+      cajaEvento +
       // Tarjeta de asignación destacada
       `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#ffe4e6;border:1px solid #fecdd3;border-radius:12px;">` +
       `<tr><td style="padding:16px 20px;font-family:${FUENTE_CORREO};">` +
@@ -160,7 +182,7 @@ function construirCorreo(
       `</td></tr>` +
       // Pie con la misma nota de privacidad de la aplicación
       `<tr><td style="background-color:#fff1f2;border-radius:0 0 16px 16px;padding:16px 24px;text-align:center;font-family:${FUENTE_CORREO};">` +
-      `<p style="margin:0;font-size:12px;color:#475569;">Los correos se usan únicamente para enviar la asignación; no se guarda ninguna información en el servidor.</p>` +
+      `<p style="margin:0;font-size:12px;color:#475569;">${escaparHtml(PIE_CORREO)}</p>` +
       `</td></tr>` +
       `</table></td></tr></table></body></html>`,
   };
@@ -181,7 +203,7 @@ export async function enviarAsignaciones(
   let enviados = 0;
 
   for (const grupo of agruparPorEmisor(asignaciones)) {
-    await cliente.sendMail(construirCorreo(grupo, opciones.montoSugerido));
+    await cliente.sendMail(construirCorreo(grupo, opciones));
     enviados++;
   }
 

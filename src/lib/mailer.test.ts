@@ -68,6 +68,9 @@ describe("enviarAsignaciones", () => {
       host: "smtp.ejemplo.com",
       port: 587,
       secure: false,
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 20_000,
       auth: undefined,
     });
   });
@@ -373,7 +376,61 @@ describe("plantilla del correo", () => {
     expect(html).toContain("Amigo Secreto");
     expect(html).toContain("background-color:#ffe4e6");
     expect(html).toContain(
-      "Los correos se usan únicamente para enviar la asignación; no se guarda ninguna información en el servidor.",
+      "Tu correo se usó solo para enviarte esta asignación y no se guarda.",
     );
+    expect(html).toContain("Si no reconoces este sorteo, ignora este mensaje.");
+  });
+
+  it("el texto plano termina con el pie de privacidad", async () => {
+    const { enviarAsignaciones, PIE_CORREO } = await importarMailer();
+
+    await enviarAsignaciones(asignacionesDeEjemplo());
+
+    const texto = (mocks.sendMail.mock.calls[0]![0] as { text: string }).text;
+    expect(texto.endsWith(PIE_CORREO)).toBe(true);
+  });
+});
+
+describe("nombre del evento", () => {
+  beforeEach(() => {
+    process.env.SMTP_HOST = "smtp.ejemplo.com";
+    mocks.sendMail.mockResolvedValue(undefined);
+  });
+
+  it("aparece en el asunto, el texto y el HTML (escapado)", async () => {
+    const { enviarAsignaciones } = await importarMailer();
+
+    await enviarAsignaciones(asignacionesDeEjemplo(), {
+      nombreEvento: "Oficina <Norte> & amigos",
+    });
+
+    const correo = mocks.sendMail.mock.calls[0]![0] as {
+      subject: string;
+      text: string;
+      html: string;
+    };
+    expect(correo.subject).toBe(
+      "Tu asignación de Amigo Secreto: Oficina <Norte> & amigos",
+    );
+    expect(correo.text).toContain(
+      'Ya se hizo el sorteo del amigo secreto "Oficina <Norte> & amigos".',
+    );
+    expect(correo.html).toContain("Oficina &lt;Norte&gt; &amp; amigos");
+    expect(correo.html).not.toContain("<Norte>");
+  });
+
+  it("sin evento se usa el asunto y el saludo genéricos", async () => {
+    const { enviarAsignaciones } = await importarMailer();
+
+    await enviarAsignaciones(asignacionesDeEjemplo());
+
+    const correo = mocks.sendMail.mock.calls[0]![0] as {
+      subject: string;
+      text: string;
+      html: string;
+    };
+    expect(correo.subject).toBe("Tu asignación de Amigo Secreto");
+    expect(correo.text).toContain("Ya se hizo el sorteo del amigo secreto.\n");
+    expect(correo.html).not.toContain("Sorteo:");
   });
 });

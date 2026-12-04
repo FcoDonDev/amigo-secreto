@@ -360,3 +360,128 @@ describe("validarSolicitud (opciones: exclusiones)", () => {
     ).toEqual({ error: "Hay una exclusión con datos inválidos." });
   });
 });
+
+describe("validarSolicitud (límites anti-abuso)", () => {
+  const p = (nombre: string, correo: string) => ({ nombre, correo });
+
+  function lista(cantidad: number) {
+    return Array.from({ length: cantidad }, (_, i) =>
+      p(`Persona ${i + 1}`, `persona${i + 1}@ejemplo.com`),
+    );
+  }
+
+  it("acepta exactamente el máximo de participantes y rechaza uno más", () => {
+    expect(
+      validarSolicitud({ participantes: lista(3) }, { maxParticipantes: 3 }),
+    ).not.toHaveProperty("error");
+    expect(
+      validarSolicitud({ participantes: lista(4) }, { maxParticipantes: 3 }),
+    ).toEqual({ error: "El sorteo admite como máximo 3 participantes." });
+  });
+
+  it("usa 20 participantes como máximo por defecto", () => {
+    expect(validarSolicitud({ participantes: lista(20) })).not.toHaveProperty(
+      "error",
+    );
+    expect(validarSolicitud({ participantes: lista(21) })).toEqual({
+      error: "El sorteo admite como máximo 20 participantes.",
+    });
+  });
+
+  it("acepta nombres de hasta 60 caracteres y rechaza los más largos", () => {
+    expect(
+      validarSolicitud({ participantes: [p("a".repeat(60), "a@b.cl")] }),
+    ).not.toHaveProperty("error");
+    expect(
+      validarSolicitud({ participantes: [p("a".repeat(61), "a@b.cl")] }),
+    ).toEqual({ error: "El nombre no puede superar los 60 caracteres." });
+  });
+
+  it.each([
+    "Visita https://estafa.cl",
+    "http:algo",
+    "Gana en www.premios.cl",
+    "ftp://archivo",
+  ])("rechaza nombres con enlaces (%s)", (nombre) => {
+    expect(validarSolicitud({ participantes: [p(nombre, "a@b.cl")] })).toEqual({
+      error: "El nombre no puede contener enlaces.",
+    });
+  });
+
+  it("rechaza nombres con saltos de línea o caracteres de control", () => {
+    for (const nombre of ["Ana\nBerto", "Ana\tB", "Ana\u0000"]) {
+      expect(
+        validarSolicitud({ participantes: [p(nombre, "a@b.cl")] }),
+      ).toEqual({ error: "El nombre contiene caracteres no permitidos." });
+    }
+  });
+
+  it("no confunde nombres normales con enlaces", () => {
+    for (const nombre of ["J. Pérez", "María-José", "Ana (tía)", "Awww Lucas"]) {
+      expect(
+        validarSolicitud({ participantes: [p(nombre, "a@b.cl")] }),
+      ).not.toHaveProperty("error");
+    }
+  });
+
+  it("rechaza correos de más de 254 caracteres", () => {
+    const largo = `${"a".repeat(64)}@${"b".repeat(186)}.cl`; // 254
+    expect(largo.length).toBe(254);
+    expect(
+      validarSolicitud({ participantes: [p("Ana", largo)] }),
+    ).not.toHaveProperty("error");
+    expect(
+      validarSolicitud({ participantes: [p("Ana", `a${largo}`)] }),
+    ).toEqual({ error: "El correo no puede superar los 254 caracteres." });
+  });
+});
+
+describe("validarSolicitud (opciones: nombreEvento)", () => {
+  const participantes = [
+    { nombre: "Ana", correo: "ana@ejemplo.com" },
+    { nombre: "Berto", correo: "berto@ejemplo.com" },
+  ];
+
+  it("acepta y recorta el nombre del evento", () => {
+    const resultado = validarSolicitud({
+      participantes,
+      opciones: { nombreEvento: "  Oficina 2026  " },
+    });
+    expect(resultado).toMatchObject({
+      opciones: { nombreEvento: "Oficina 2026" },
+    });
+  });
+
+  it("omite el evento vacío o ausente", () => {
+    for (const nombreEvento of [undefined, null, "", "   "]) {
+      const resultado = validarSolicitud({
+        participantes,
+        opciones: { nombreEvento },
+      });
+      expect(resultado).not.toHaveProperty("error");
+      expect(
+        (resultado as { opciones: object }).opciones,
+      ).not.toHaveProperty("nombreEvento");
+    }
+  });
+
+  it("rechaza eventos que no son texto, largos o con enlaces", () => {
+    expect(
+      validarSolicitud({ participantes, opciones: { nombreEvento: 5 } }),
+    ).toEqual({ error: "El nombre del evento no es válido." });
+    expect(
+      validarSolicitud({
+        participantes,
+        opciones: { nombreEvento: "x".repeat(81) },
+      }),
+    ).toEqual({
+      error: "El nombre del evento no puede superar los 80 caracteres.",
+    });
+    expect(
+      validarSolicitud({
+        participantes,
+        opciones: { nombreEvento: "Premio en https://estafa.cl" },
+      }),
+    ).toEqual({ error: "El nombre del evento no puede contener enlaces." });
+  });
+});

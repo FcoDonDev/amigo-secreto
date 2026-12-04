@@ -6,13 +6,27 @@ const mocks = vi.hoisted(() => ({
   enviarAsignaciones: vi.fn<
     (asignaciones: Asignacion[], opciones: unknown) => Promise<number>
   >(),
+  verificarRecaptcha: vi.fn<
+    (token: unknown, opciones: unknown) => Promise<unknown>
+  >(),
 }));
 
 vi.mock("@/lib/mailer", () => ({
   enviarAsignaciones: mocks.enviarAsignaciones,
 }));
 
+// reCAPTCHA se simula: sus reglas se prueban en recaptcha.test.ts.
+vi.mock("@/lib/recaptcha", () => ({
+  verificarRecaptcha: mocks.verificarRecaptcha,
+}));
+
 import { POST } from "@/app/api/sorteo/route";
+import { reiniciarLimitadorSorteos } from "@/lib/limite";
+
+const DOS = [
+  { nombre: "Ana", correo: "ana@ejemplo.com" },
+  { nombre: "Berto", correo: "berto@ejemplo.com" },
+];
 
 function solicitud(cuerpo: unknown): Request {
   return new Request("http://localhost:3000/api/sorteo", {
@@ -24,7 +38,9 @@ function solicitud(cuerpo: unknown): Request {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  reiniciarLimitadorSorteos();
   mocks.enviarAsignaciones.mockResolvedValue(2);
+  mocks.verificarRecaptcha.mockResolvedValue({ ok: true });
 });
 
 describe("POST /api/sorteo", () => {
@@ -178,7 +194,10 @@ describe("POST /api/sorteo", () => {
     // El mailer recibe K*n = 6 asignaciones y el monto sugerido.
     const [asignaciones, opcionesRecibidas] = mocks.enviarAsignaciones.mock.calls[0]!;
     expect(asignaciones).toHaveLength(6);
-    expect(opcionesRecibidas).toEqual({ montoSugerido: { minimo: 10, maximo: 20 } });
+    expect(opcionesRecibidas).toEqual({
+      montoSugerido: { minimo: 10, maximo: 20 },
+      nombreEvento: undefined,
+    });
   });
 
   it("respeta exclusiones válidas y genera un sorteo posible", async () => {
@@ -211,6 +230,7 @@ describe("POST /api/sorteo", () => {
   });
 
   it("devuelve 502 cuando el envío de correos falla", async () => {
+    const silencio = vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.enviarAsignaciones.mockRejectedValue(new Error("SMTP caído"));
 
     const respuesta = await POST(
@@ -227,5 +247,162 @@ describe("POST /api/sorteo", () => {
     // El mensaje orienta al organizador a repetir el sorteo.
     expect(cuerpo.error).toContain("falló el envío");
     expect(cuerpo.error).toContain("vuelve a realizar el sorteo");
+    silencio.mockRestore();
+  });
+
+  it("no registra direcciones de correo cuando falla el SMTP", async () => {
+    const registro = vi.spyOn(console, "error").mockImplementation(() => {});
+    const fallo = Object.assign(
+      new Error("Can't send mail - all recipients were rejected: ana@ejemplo.com"),
+      { code: "EENVELOPE", rejected: ["ana@ejemplo.com"] },
+    );
+    mocks.enviarAsignaciones.mockRejectedValue(fallo);
+
+    const respuesta = await POST(solicitud({ participantes: DOS }));
+
+    expect(respuesta.status).toBe(502);
+    const registrado = JSON.stringify(registro.mock.calls);
+    expect(registrado).toContain("EENVELOPE");
+    expect(registrado).not.toContain("@");
+    registro.mockRestore();
+  });
+});
+
+describe("POST /api/sorteo (controles de abuso)", () => {
+  it("rechaza con 415 lo que no es JSON", async () => {
+    const respuesta = await POST(
+      new Request("http://localhost:3000/api/sorteo", {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: JSON.stringify({ participantes: DOS }),
+      }),
+    );
+    expect(respuesta.status).toBe(415);
+    expect(mocks.enviarAsignaciones).not.toHaveBeenCalled();
+  });
+
+  it("rechaza con 403 un Origin distinto del host", async () => {
+    const respuesta = await POST(
+      new Request("http://localhost:3000/api/sorteo", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://sitio-malicioso.example",
+        },
+        body: JSON.stringify({ participantes: DOS }),
+      }),
+    );
+    expect(respuesta.status).toBe(403);
+    expect(mocks.enviarAsignaciones).not.toHaveBeenCalled();
+  });
+
+  it("acepta un Origin igual al host (también tras el proxy)", async () => {
+    const directo = await POST(
+      new Request("http://localhost:3000/api/sorteo", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "http://localhost:3000",
+        },
+        body: JSON.stringify({ participantes: DOS }),
+      }),
+    );
+    const trasProxy = await POST(
+      new Request("http://127.0.0.1:3000/api/sorteo", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://amigo.ejemplo.cl",
+          "X-Forwarded-Host": "amigo.ejemplo.cl",
+        },
+        body: JSON.stringify({ participantes: DOS }),
+      }),
+    );
+    expect(directo.status).toBe(200);
+    expect(trasProxy.status).toBe(200);
+  });
+
+  it("rechaza con 413 los cuerpos de más de 32 KB", async () => {
+    const respuesta = await POST(
+      solicitud({ participantes: DOS, relleno: "x".repeat(33 * 1024) }),
+    );
+    expect(respuesta.status).toBe(413);
+    expect(mocks.verificarRecaptcha).not.toHaveBeenCalled();
+  });
+
+  it("verifica el token de reCAPTCHA con la IP y el hostname de la solicitud", async () => {
+    await POST(
+      new Request("http://127.0.0.1:3000/api/sorteo", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Forwarded-For": "203.0.113.7, 10.0.0.1",
+          "X-Forwarded-Host": "amigo.ejemplo.cl",
+        },
+        body: JSON.stringify({ participantes: DOS, recaptchaToken: "tok" }),
+      }),
+    );
+    expect(mocks.verificarRecaptcha).toHaveBeenCalledWith("tok", {
+      ip: "203.0.113.7",
+      hostnameEsperado: "amigo.ejemplo.cl",
+    });
+  });
+
+  it.each([
+    [403, "No pudimos verificar que la solicitud viene de una persona."],
+    [503, "La verificación anti-bots no está disponible."],
+  ])("propaga el rechazo de reCAPTCHA (%i) sin sortear", async (estado, motivo) => {
+    mocks.verificarRecaptcha.mockResolvedValue({ ok: false, estado, motivo });
+
+    const respuesta = await POST(solicitud({ participantes: DOS }));
+
+    expect(respuesta.status).toBe(estado);
+    expect(await respuesta.json()).toEqual({ error: motivo });
+    expect(mocks.enviarAsignaciones).not.toHaveBeenCalled();
+  });
+
+  it("limita los sorteos enviados por IP con 429 y Retry-After", async () => {
+    const desde = (ip: string) =>
+      new Request("http://localhost:3000/api/sorteo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Forwarded-For": ip },
+        body: JSON.stringify({ participantes: DOS }),
+      });
+
+    for (let i = 0; i < 5; i++) {
+      expect((await POST(desde("198.51.100.1"))).status).toBe(200);
+    }
+    const bloqueada = await POST(desde("198.51.100.1"));
+    expect(bloqueada.status).toBe(429);
+    expect(Number(bloqueada.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect(((await bloqueada.json()) as { error: string }).error).toContain(
+      "límite de sorteos",
+    );
+    expect(mocks.enviarAsignaciones).toHaveBeenCalledTimes(5);
+
+    // Otra IP no se ve afectada.
+    expect((await POST(desde("198.51.100.2"))).status).toBe(200);
+  });
+
+  it("los errores de validación no consumen cupo del límite", async () => {
+    const invalida = () =>
+      solicitud({ participantes: [{ nombre: "Ana", correo: "no-es-correo" }] });
+    for (let i = 0; i < 8; i++) {
+      expect((await POST(invalida())).status).toBe(400);
+    }
+    expect((await POST(solicitud({ participantes: DOS }))).status).toBe(200);
+  });
+
+  it("pasa el nombre del evento al mailer", async () => {
+    await POST(
+      solicitud({
+        participantes: DOS,
+        opciones: { nombreEvento: "Oficina 2026" },
+      }),
+    );
+    expect(mocks.enviarAsignaciones.mock.calls[0]![1]).toEqual({
+      montoSugerido: undefined,
+      nombreEvento: "Oficina 2026",
+    });
   });
 });

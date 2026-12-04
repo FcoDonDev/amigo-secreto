@@ -3,9 +3,61 @@ import type {
   Participante,
   RangoMonto,
 } from "@/lib/sorteo";
+import {
+  LARGO_MAXIMO_CORREO,
+  LARGO_MAXIMO_EVENTO,
+  LARGO_MAXIMO_NOMBRE,
+  MAX_PARTICIPANTES,
+} from "@/lib/configuracion";
 
 /** Regex de formato simple, suficiente para validar al ingreso. */
-const REGEX_CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const REGEX_CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Caracteres de control (incluye saltos de línea y tabulaciones). */
+const REGEX_CONTROL = /[\u0000-\u001f\u007f]/;
+
+/** Indicios de enlaces: esquema (`http:`, `://`) o prefijo `www.`. */
+const REGEX_ENLACE = /(:\/\/|\bwww\.|\bhttps?:)/i;
+
+/** Límites configurables de la validación (por defecto, los de producción). */
+export interface LimitesValidacion {
+  maxParticipantes: number;
+}
+
+const LIMITES_POR_DEFECTO: LimitesValidacion = {
+  maxParticipantes: MAX_PARTICIPANTES,
+};
+
+/**
+ * Valida un texto libre que termina dentro de los correos (nombres y nombre
+ * del evento): largo máximo, sin caracteres de control y sin enlaces, para
+ * que el servicio no sirva como vehículo de spam o phishing.
+ * Devuelve el mensaje de error o `null` si el texto es aceptable.
+ */
+export function validarTextoVisible(
+  texto: string,
+  descripcion: string,
+  largoMaximo: number,
+): string | null {
+  if (texto.length > largoMaximo) {
+    return `${descripcion} no puede superar los ${largoMaximo} caracteres.`;
+  }
+  if (REGEX_CONTROL.test(texto)) {
+    return `${descripcion} contiene caracteres no permitidos.`;
+  }
+  if (REGEX_ENLACE.test(texto)) {
+    return `${descripcion} no puede contener enlaces.`;
+  }
+  return null;
+}
+
+/** Valida el nombre (ya recortado) de un participante; `null` si es válido. */
+export function validarNombre(nombre: string): string | null {
+  if (nombre.length === 0) {
+    return "Todos los participantes deben tener un nombre.";
+  }
+  return validarTextoVisible(nombre, "El nombre", LARGO_MAXIMO_NOMBRE);
+}
 
 /** Opciones del sorteo tras la validación (siempre completas). */
 export interface OpcionesLimpias {
@@ -14,6 +66,8 @@ export interface OpcionesLimpias {
   cantidadAmigos?: number;
   montoSugerido?: RangoMonto;
   exclusiones: Exclusion[];
+  /** Nombre del evento u organizador, para dar contexto en el correo. */
+  nombreEvento?: string;
 }
 
 export type ResultadoOpciones =
@@ -95,12 +149,31 @@ function validarOpciones(
     return { error: "Las opciones del sorteo son inválidas." };
   }
 
-  const { tipo, cantidadAmigos, montoSugerido, exclusiones } = crudo as {
-    tipo?: unknown;
-    cantidadAmigos?: unknown;
-    montoSugerido?: unknown;
-    exclusiones?: unknown;
-  };
+  const { tipo, cantidadAmigos, montoSugerido, exclusiones, nombreEvento } =
+    crudo as {
+      tipo?: unknown;
+      cantidadAmigos?: unknown;
+      montoSugerido?: unknown;
+      exclusiones?: unknown;
+      nombreEvento?: unknown;
+    };
+
+  let eventoLimpio: string | undefined;
+  if (nombreEvento !== undefined && nombreEvento !== null) {
+    if (typeof nombreEvento !== "string") {
+      return { error: "El nombre del evento no es válido." };
+    }
+    const recortado = nombreEvento.trim();
+    if (recortado !== "") {
+      const problema = validarTextoVisible(
+        recortado,
+        "El nombre del evento",
+        LARGO_MAXIMO_EVENTO,
+      );
+      if (problema) return { error: problema };
+      eventoLimpio = recortado;
+    }
+  }
 
   let tipoLimpio: "individual" | "multiple" = "individual";
   if (tipo !== undefined && tipo !== null) {
@@ -198,6 +271,7 @@ function validarOpciones(
   if (monto.montoSugerido !== undefined) {
     opciones.montoSugerido = monto.montoSugerido;
   }
+  if (eventoLimpio !== undefined) opciones.nombreEvento = eventoLimpio;
   return { opciones };
 }
 
@@ -207,9 +281,14 @@ function validarOpciones(
  * Acepta `{ participantes: [{ nombre, correo }], opciones?: {...} }` y devuelve
  * la lista limpia (con los campos recortados) junto con las opciones completas,
  * o un error descriptivo en español.
- * Los correos duplicados (sin distinguir mayúsculas/minúsculas) se rechazan.
+ * Los correos duplicados (sin distinguir mayúsculas/minúsculas) se rechazan,
+ * igual que las listas que superan el máximo de participantes, los nombres
+ * largos o con enlaces y los correos de más de 254 caracteres.
  */
-export function validarSolicitud(cuerpo: unknown): ResultadoValidacion {
+export function validarSolicitud(
+  cuerpo: unknown,
+  limites: LimitesValidacion = LIMITES_POR_DEFECTO,
+): ResultadoValidacion {
   if (cuerpo === null || typeof cuerpo !== "object") {
     return { error: "Cuerpo de solicitud inválido." };
   }
@@ -220,6 +299,11 @@ export function validarSolicitud(cuerpo: unknown): ResultadoValidacion {
   };
   if (!Array.isArray(participantes)) {
     return { error: "La lista de participantes es inválida." };
+  }
+  if (participantes.length > limites.maxParticipantes) {
+    return {
+      error: `El sorteo admite como máximo ${limites.maxParticipantes} participantes.`,
+    };
   }
 
   const limpios: Participante[] = [];
@@ -233,8 +317,14 @@ export function validarSolicitud(cuerpo: unknown): ResultadoValidacion {
     const nombre = String((crudo as { nombre?: unknown }).nombre ?? "").trim();
     const correo = String((crudo as { correo?: unknown }).correo ?? "").trim();
 
-    if (nombre.length === 0) {
-      return { error: "Todos los participantes deben tener un nombre." };
+    const problemaNombre = validarNombre(nombre);
+    if (problemaNombre) {
+      return { error: problemaNombre };
+    }
+    if (correo.length > LARGO_MAXIMO_CORREO) {
+      return {
+        error: `El correo no puede superar los ${LARGO_MAXIMO_CORREO} caracteres.`,
+      };
     }
     if (!REGEX_CORREO.test(correo)) {
       return { error: `El correo "${correo || "(vacío)"}" no es válido.` };

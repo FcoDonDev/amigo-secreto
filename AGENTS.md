@@ -12,10 +12,11 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 **Idioma obligatorio:** toda la documentación (README, comentarios, `AGENTS.md`) y las interacciones con el usuario (respuestas, mensajes, preguntas) se escriben **en español**. Los identificadores y los mensajes visibles del código también van en español (ver Convenciones).
 
-Aplicación "Amigo Secreto": app de página única con Next.js 16 App Router e interfaz en español. Sin base de datos ni persistencia: un sorteo valida los participantes, calcula las asignaciones y las envía por correo con nodemailer/SMTP. Paquete único, sin workspaces, sin metadatos git en este directorio.
+Aplicación "Amigo Secreto": app de página única con Next.js 16 App Router e interfaz en español. Sin base de datos ni persistencia: un sorteo valida los participantes, calcula las asignaciones y las envía por correo con nodemailer/SMTP. Paquete único, sin workspaces. Repositorio git local (rama principal `main`; el trabajo de productivización está en `feat/productivizacion`). `.opencode/` contiene herramientas locales y no se versiona.
 
 ## Puesta en marcha
 - Instalar paquetes ejecutando `npm install`.
+- Copiar `.env.example` a `.env.local` y completar el SMTP.
 - Ejecutar `npm run dev`.
 
 ## Pruebas y validaciones.
@@ -24,17 +25,23 @@ Aplicación "Amigo Secreto": app de página única con Next.js 16 App Router e i
 - Convención: archivos de pruebas junto al módulo (`*.test.ts` para código de servidor, `*.test.tsx` para componentes React con @testing-library/jsdom).
 - No hay script de `typecheck`; ejecutar `npx tsc --noEmit` explícitamente para verificar tipos. (Nota: `LayoutProps` en `layout.tsx` se genera en `.next/types/` con la primera `next build`/`next dev`; si `tsc` falla por ese símbolo, correr `npm run build` primero.)
 - Comprobaciones: `npm run lint` (eslint, flat config), `npx tsc --noEmit`, `npm run test` y `npm run build` para una verificación completa. `next dev`/`next build` usan Turbopack.
+- Despliegue: `npm run empaquetar` (`scripts/empaquetar.sh`) corre todas las comprobaciones y genera `dist/amigo-secreto-<versión>.tar.gz` para cPanel. La lista de requisitos y su estado vive en `REQUISITOS-DESPLIEGUE.md`: marcar ahí lo que se complete.
 
 ## Entorno y comportamientos a tener en cuenta
 
-- La configuración SMTP vive en `.env` en la raíz de la app. 
-- Variables requeridas: `SMTP_HOST` (+ opcionales `SMTP_PORT`/`SMTP_USER`/`SMTP_PASS`/`SMTP_FROM`). Si falta `SMTP_HOST`, el fallo es diferido: solo aparece cuando la API intenta enviar por primera vez.
-- Cuerpo de `POST /api/sorteo`: `{ participantes: [{ nombre, correo }], opciones?: { tipo, cantidadAmigos, montoSugerido, exclusiones } }`. Devuelve `{ ok, enviados }`, 400 si la configuración es inválida o el reparto es imposible por exclusiones, o 502 si falla el SMTP — en caso de fallo el usuario simplemente repite el sorteo; por diseño no se persiste nada ni se reintentan envíos.
+- Todas las variables están documentadas en `.env.example`. En desarrollo van en `.env.local`/`.env`; en producción, las de ejecución se definen en cPanel.
+- Variables `NEXT_PUBLIC_*` (`RECAPTCHA_SITE_KEY`, `MAX_PARTICIPANTES`, `REPO_URL`, `RESPONSABLE`, `CONTACTO_CORREO`) se **incrustan al compilar** y se leen solo en `src/lib/configuracion.ts`, siempre como `process.env.NEXT_PUBLIC_X` literal.
+- SMTP: `SMTP_HOST` (+ opcionales `SMTP_PORT`/`SMTP_USER`/`SMTP_PASS`/`SMTP_FROM`). Si falta `SMTP_HOST`, el fallo es diferido: solo aparece cuando la API intenta enviar por primera vez.
+- reCAPTCHA (`src/lib/recaptcha.ts`): falla cerrado en producción (sin `RECAPTCHA_SECRET_KEY` → 503, token inválido → 403). Fuera de producción se omite sin secreto o con `RECAPTCHA_DESACTIVADO=true`. No debilitar esta regla.
+- Cuerpo de `POST /api/sorteo`: `{ participantes: [{ nombre, correo }], opciones?: { tipo, cantidadAmigos, montoSugerido, nombreEvento, exclusiones }, recaptchaToken? }`. Orden de controles: 415 → 403 (Origin) → 413 → 400 (JSON) → reCAPTCHA 403/503 → validación 400 → sorteo 400 → límite por IP 429 → envío 200/502. En caso de fallo el usuario simplemente repite el sorteo; por diseño no se persiste nada ni se reintentan envíos.
+- Privacidad: nunca registrar en logs nombres, correos ni el objeto de error de nodemailer (incluye direcciones); solo códigos de error. El texto del aviso legal está en `src/components/AvisoLegal.tsx`; al cambiarlo, actualizar `FECHA_AVISO` en `configuracion.ts`.
 
 ## Convenciones
 
 - Cadenas visibles, mensajes de error e identificadores en español (`sortearAmigoSecreto`, `Participante`, `Asignacion`, `de`/`para`, `enviarAsignaciones`). Mantener en español todo lo nuevo.
 - Reglas de negocio respetarlas al tocar `src/lib/sorteo.ts`: el resultado debe ser un *derangement* K-regular (nadie se asigna a sí mismo, todos regalan y reciben exactamente K veces sin repetir pareja, con K=1 en el modo individual) y respeta las exclusiones mutuas entre pares; con ≤ 1 participante o reparto imposible devuelve `{ ok: false, motivo }`; los correos duplicados se rechazan en `validacion.ts`.
 - `src/lib/sorteo.ts` es una función pura que garantiza la existencia del reparto con un flujo máximo sobre la red bipartita emisor → receptor (capacidad K por nodo, 1 por arista) antes de asignar, y luego aleatoriza con intercambios válidos entre emisores — no "simplificarlo" con re-mezcla al azar ni eliminar la comprobación de factibilidad.
-- La validación del cuerpo de `POST /api/sorteo` vive en `src/lib/validacion.ts` (extraída para poder probarla aislada del App Router; `route.ts` solo orquesta).
+- La validación del cuerpo de `POST /api/sorteo` vive en `src/lib/validacion.ts` (extraída para poder probarla aislada del App Router; `route.ts` solo orquesta). Incluye los límites anti-abuso (máximo de participantes, largo y ausencia de enlaces en nombres y evento) y también la usa el cliente.
+- Los `route.ts` solo pueden exportar los handlers HTTP: constantes o utilidades compartidas van en `src/lib/` (por ejemplo, el limitador en `limite.ts`, que expone `reiniciarLimitadorSorteos()` para las pruebas).
+- Las cabeceras de seguridad (CSP sin nonces, HSTS, etc.) se definen en `src/lib/cabeceras.ts`; si se agrega un tercero (script, iframe, fetch), actualizar la CSP y su prueba.
 - Tailwind CSS v4 se integra vía `turbopack.rules` en `next.config.ts`, no por la configuración de PostCSS. `cacheComponents: true` y `partialPrefetching: true` están activados.

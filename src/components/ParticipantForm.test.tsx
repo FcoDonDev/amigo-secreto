@@ -114,3 +114,17 @@ describe("ParticipantForm", () => {
     );
   });
 });
+
+describe("ParticipantForm (límites)", () => {
+  it("limita el largo de los campos", () => {
+    render(<ParticipantForm alAgregar={() => null} />);
+    expect(screen.getByLabelText("Nombre del participante")).toHaveAttribute(
+      "maxLength",
+      "60",
+    );
+    expect(screen.getByLabelText("Correo del participante")).toHaveAttribute(
+      "maxLength",
+      "254",
+    );
+  });
+});

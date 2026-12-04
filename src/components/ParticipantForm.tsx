@@ -2,8 +2,11 @@
 
 import { useRef, useState } from "react";
 import Campo from "@/components/Campo";
-
-const REGEX_CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+import {
+  LARGO_MAXIMO_CORREO,
+  LARGO_MAXIMO_NOMBRE,
+} from "@/lib/configuracion";
+import { REGEX_CORREO, validarNombre } from "@/lib/validacion";
 
 export interface Participante {
   nombre: string;
@@ -25,13 +28,18 @@ export default function ParticipantForm({ alAgregar }: Props) {
   const referenciaNombre = useRef<HTMLInputElement>(null);
   const referenciaCorreo = useRef<HTMLInputElement>(null);
 
-  const nombreValido = nombre.trim().length > 0;
   const correoValido = REGEX_CORREO.test(correo.trim());
 
   function manejarEnvio(e: React.FormEvent) {
     e.preventDefault();
-    if (!nombreValido) {
+    if (nombre.trim().length === 0) {
       setError({ campo: "nombre", texto: "Ingresa el nombre del participante." });
+      referenciaNombre.current?.focus();
+      return;
+    }
+    const problemaNombre = validarNombre(nombre.trim());
+    if (problemaNombre) {
+      setError({ campo: "nombre", texto: problemaNombre });
       referenciaNombre.current?.focus();
       return;
     }
@@ -73,6 +81,7 @@ export default function ParticipantForm({ alAgregar }: Props) {
           value={nombre}
           error={errorNombre}
           ref={referenciaNombre}
+          maxLength={LARGO_MAXIMO_NOMBRE}
           onChange={(e) => {
             setNombre(e.target.value);
             if (error?.campo === "nombre") setError(null);
@@ -87,6 +96,7 @@ export default function ParticipantForm({ alAgregar }: Props) {
           value={correo}
           error={errorCorreo}
           ref={referenciaCorreo}
+          maxLength={LARGO_MAXIMO_CORREO}
           onChange={(e) => {
             setCorreo(e.target.value);
             if (error?.campo === "correo") setError(null);

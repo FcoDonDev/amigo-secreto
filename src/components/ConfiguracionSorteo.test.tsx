@@ -3,6 +3,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import ConfiguracionSorteo, {
   CONFIG_INICIAL,
+  errorNombreEvento,
   esConfiguracionValida,
   type EstadoConfig,
 } from "@/components/ConfiguracionSorteo";
@@ -138,5 +139,47 @@ describe("ConfiguracionSorteo", () => {
     expect(
       screen.getByText("El monto máximo no puede ser menor que el mínimo."),
     ).toBeInTheDocument();
+  });
+});
+
+describe("nombre del evento", () => {
+  it("errorNombreEvento acepta vacío y texto normal, rechaza enlaces y largos", () => {
+    expect(errorNombreEvento("")).toBeNull();
+    expect(errorNombreEvento("   ")).toBeNull();
+    expect(errorNombreEvento("Navidad familia Pérez")).toBeNull();
+    expect(errorNombreEvento("Ver https://x.cl")).toBe(
+      "El nombre del evento no puede contener enlaces.",
+    );
+    expect(errorNombreEvento("x".repeat(81))).toBe(
+      "El nombre del evento no puede superar los 80 caracteres.",
+    );
+  });
+
+  it("un evento inválido invalida la configuración", () => {
+    expect(
+      esConfiguracionValida(configurar({ nombreEvento: "www.estafa.cl" }), 3),
+    ).toBe(false);
+    expect(
+      esConfiguracionValida(configurar({ nombreEvento: "Oficina" }), 3),
+    ).toBe(true);
+  });
+
+  it("muestra el campo y propaga los cambios", async () => {
+    const actualizar = vi.fn();
+    const usuario = userEvent.setup();
+    render(
+      <ConfiguracionSorteo
+        config={CONFIG_INICIAL}
+        numParticipantes={3}
+        alActualizar={actualizar}
+      />,
+    );
+
+    const campo = screen.getByLabelText(
+      "Nombre del evento u organizador (opcional)",
+    );
+    expect(campo).toHaveAttribute("maxLength", "80");
+    await usuario.type(campo, "N");
+    expect(actualizar).toHaveBeenLastCalledWith({ nombreEvento: "N" });
   });
 });

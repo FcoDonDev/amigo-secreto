@@ -1,12 +1,15 @@
 import SorteoApp from "@/components/SorteoApp";
 import AlternarTema from "@/components/AlternarTema";
+import PiePagina from "@/components/PiePagina";
+import { REPO_URL } from "@/lib/configuracion";
+import paquete from "../../package.json";
 import {
   IconoFlechaAbajo,
   IconoRegalo,
   IconoChispa,
 } from "@/components/iconos";
 
-/** Página única: encabezado con identidad, flujo del sorteo y nota de privacidad. */
+/** Página única: encabezado con identidad, flujo del sorteo y pie con el aviso legal. */
 export default function Home() {
   return (
     <div className="flex min-h-full flex-1 flex-col">
@@ -52,10 +55,7 @@ export default function Home() {
         <SorteoApp />
       </main>
 
-      <footer className="border-t border-borde py-6 text-center text-sm text-texto-suave">
-        Los correos se usan únicamente para enviar la asignación; no se guarda
-        ninguna información en el servidor.
-      </footer>
+      <PiePagina repoUrl={REPO_URL} version={paquete.version} />
     </div>
   );
 }

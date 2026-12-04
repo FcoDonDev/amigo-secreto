@@ -5,6 +5,8 @@ import {
   IconoUsuarios,
   IconoMarcar,
 } from "@/components/iconos";
+import { LARGO_MAXIMO_EVENTO } from "@/lib/configuracion";
+import { validarTextoVisible } from "@/lib/validacion";
 
 /** Tipo de sorteo: "individual" (clásico) o "multiple" (varios amigos secretos). */
 export type TipoSorteo = "individual" | "multiple";
@@ -17,6 +19,8 @@ export interface EstadoConfig {
   /** Textos crudos de los campos de monto; "" significa sin definir. */
   montoMinimo: string;
   montoMaximo: string;
+  /** Nombre del evento u organizador (opcional); "" significa sin definir. */
+  nombreEvento: string;
 }
 
 export const CONFIG_INICIAL: EstadoConfig = {
@@ -24,7 +28,19 @@ export const CONFIG_INICIAL: EstadoConfig = {
   cantidadAmigos: 2,
   montoMinimo: "",
   montoMaximo: "",
+  nombreEvento: "",
 };
+
+/** Error del nombre del evento (recortado), o `null` si es válido o vacío. */
+export function errorNombreEvento(nombreEvento: string): string | null {
+  const recortado = nombreEvento.trim();
+  if (recortado === "") return null;
+  return validarTextoVisible(
+    recortado,
+    "El nombre del evento",
+    LARGO_MAXIMO_EVENTO,
+  );
+}
 
 interface Props {
   config: EstadoConfig;
@@ -55,6 +71,7 @@ export function esConfiguracionValida(
   numParticipantes: number,
 ): boolean {
   if (numParticipantes < 2) return false;
+  if (errorNombreEvento(config.nombreEvento)) return false;
   if (config.tipo === "multiple") {
     const maxima = numParticipantes - 1;
     if (
@@ -127,9 +144,51 @@ export default function ConfiguracionSorteo({
   const cantidadInvalida =
     esMultiple &&
     (config.cantidadAmigos < 2 || config.cantidadAmigos > maximaCantidad);
+  const problemaEvento = errorNombreEvento(config.nombreEvento);
 
   return (
     <div className="space-y-5">
+      <div>
+        <label
+          htmlFor="nombre-evento"
+          className="block text-sm font-semibold text-texto"
+        >
+          Nombre del evento u organizador (opcional)
+        </label>
+        <p id="nombre-evento-ayuda" className="mt-1 text-xs text-texto-suave">
+          Aparece en el correo para que cada participante reconozca el sorteo.
+        </p>
+        <input
+          id="nombre-evento"
+          type="text"
+          maxLength={LARGO_MAXIMO_EVENTO}
+          placeholder="Ej.: Navidad familia Pérez"
+          value={config.nombreEvento}
+          aria-invalid={problemaEvento ? true : undefined}
+          aria-describedby={
+            problemaEvento
+              ? "nombre-evento-ayuda nombre-evento-error"
+              : "nombre-evento-ayuda"
+          }
+          onChange={(e) => alActualizar({ nombreEvento: e.target.value })}
+          autoComplete="off"
+          className={`${CLASES_CONTROL} mt-2 w-full placeholder:text-texto-suave/70 ${
+            problemaEvento
+              ? "border-peligro"
+              : "border-borde-fuerte focus:border-acentuado"
+          }`}
+        />
+        {problemaEvento && (
+          <p
+            id="nombre-evento-error"
+            aria-live="polite"
+            className="mt-1 text-sm text-peligro"
+          >
+            {problemaEvento}
+          </p>
+        )}
+      </div>
+
       <fieldset>
         <legend className="text-sm font-semibold text-texto">
           Tipo de sorteo

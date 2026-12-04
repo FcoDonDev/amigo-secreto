@@ -3,6 +3,15 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import SorteoApp from "@/components/SorteoApp";
 
+// reCAPTCHA se simula: sin token por defecto (como en desarrollo).
+const recaptcha = vi.hoisted(() => ({
+  obtenerTokenRecaptcha: vi.fn<
+    (clave: string | undefined, accion: string) => Promise<string | undefined>
+  >(async () => undefined),
+  cargarRecaptcha: vi.fn(async () => ({})),
+}));
+vi.mock("@/lib/recaptchaCliente", () => recaptcha);
+
 /** Agrega un participante completo por el formulario. */
 async function agregarParticipante(
   usuario: ReturnType<typeof userEvent.setup>,
@@ -29,7 +38,16 @@ function responderFetch(cuerpo: unknown, estado: number) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  recaptcha.obtenerTokenRecaptcha.mockReset();
+  recaptcha.obtenerTokenRecaptcha.mockResolvedValue(undefined);
 });
+
+/** Cuerpo JSON de la primera llamada a `fetch`. */
+function cuerpoEnviado() {
+  return JSON.parse(
+    (vi.mocked(fetch).mock.calls[0]![1] as { body: string }).body,
+  ) as Record<string, unknown> & { opciones: Record<string, unknown> };
+}
 
 describe("SorteoApp", () => {
   it("empieza con el botón deshabilitado y el aviso de mínimo 2", () => {
@@ -346,5 +364,123 @@ describe("SorteoApp", () => {
       expect(anuncio).toHaveAttribute("tabindex", "-1");
       expect(anuncio).toHaveFocus();
     });
+  });
+
+  it("envía el token de reCAPTCHA con la acción sorteo", async () => {
+    recaptcha.obtenerTokenRecaptcha.mockResolvedValue("token-prueba");
+    responderFetch({ ok: true, enviados: 2 }, 200);
+    const usuario = userEvent.setup();
+    render(<SorteoApp />);
+
+    await agregarParticipante(usuario, "Ana", "ana@ejemplo.com");
+    await agregarParticipante(usuario, "Berto", "berto@ejemplo.com");
+    await usuario.click(screen.getByRole("button", { name: "Realizar sorteo" }));
+
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    expect(recaptcha.obtenerTokenRecaptcha.mock.calls[0]![1]).toBe("sorteo");
+    expect(cuerpoEnviado().recaptchaToken).toBe("token-prueba");
+  });
+
+  it("sin token (desarrollo) no agrega recaptchaToken al cuerpo", async () => {
+    responderFetch({ ok: true, enviados: 2 }, 200);
+    const usuario = userEvent.setup();
+    render(<SorteoApp />);
+
+    await agregarParticipante(usuario, "Ana", "ana@ejemplo.com");
+    await agregarParticipante(usuario, "Berto", "berto@ejemplo.com");
+    await usuario.click(screen.getByRole("button", { name: "Realizar sorteo" }));
+
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    expect(cuerpoEnviado()).not.toHaveProperty("recaptchaToken");
+  });
+
+  it("si reCAPTCHA no carga, avisa y no llama a la API", async () => {
+    recaptcha.obtenerTokenRecaptcha.mockRejectedValue(new Error("bloqueado"));
+    responderFetch({ ok: true, enviados: 2 }, 200);
+    const usuario = userEvent.setup();
+    render(<SorteoApp />);
+
+    await agregarParticipante(usuario, "Ana", "ana@ejemplo.com");
+    await agregarParticipante(usuario, "Berto", "berto@ejemplo.com");
+    await usuario.click(screen.getByRole("button", { name: "Realizar sorteo" }));
+
+    expect(
+      await screen.findByText(/No se pudo cargar la verificación anti-bots/),
+    ).toBeInTheDocument();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Realizar sorteo" })).toBeEnabled();
+  });
+
+  it("envía el nombre del evento recortado y lo omite si está vacío", async () => {
+    responderFetch({ ok: true, enviados: 2 }, 200);
+    const usuario = userEvent.setup();
+    render(<SorteoApp />);
+
+    await agregarParticipante(usuario, "Ana", "ana@ejemplo.com");
+    await agregarParticipante(usuario, "Berto", "berto@ejemplo.com");
+    await usuario.type(
+      screen.getByLabelText("Nombre del evento u organizador (opcional)"),
+      "  Oficina 2026 ",
+    );
+    await usuario.click(screen.getByRole("button", { name: "Realizar sorteo" }));
+
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    expect(cuerpoEnviado().opciones.nombreEvento).toBe("Oficina 2026");
+  });
+
+  it("bloquea el sorteo si el nombre del evento tiene un enlace", async () => {
+    const usuario = userEvent.setup();
+    render(<SorteoApp />);
+
+    await agregarParticipante(usuario, "Ana", "ana@ejemplo.com");
+    await agregarParticipante(usuario, "Berto", "berto@ejemplo.com");
+    await usuario.type(
+      screen.getByLabelText("Nombre del evento u organizador (opcional)"),
+      "Gana en www.premios.cl",
+    );
+
+    expect(
+      screen.getByText("El nombre del evento no puede contener enlaces."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Realizar sorteo" })).toBeDisabled();
+  });
+
+  it("rechaza nombres de participantes con enlaces", async () => {
+    const usuario = userEvent.setup();
+    render(<SorteoApp />);
+
+    await agregarParticipante(usuario, "Ver https://estafa.cl", "ana@ejemplo.com");
+
+    expect(
+      screen.getByText("El nombre no puede contener enlaces."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("1 participante")).not.toBeInTheDocument();
+  });
+
+  it("muestra el máximo de participantes", () => {
+    render(<SorteoApp />);
+    expect(
+      screen.getByText("Hasta 20 participantes por sorteo."),
+    ).toBeInTheDocument();
+  });
+
+  it("la línea de consentimiento abre el aviso de uso y privacidad", async () => {
+    HTMLDialogElement.prototype.showModal = vi.fn(function (
+      this: HTMLDialogElement,
+    ) {
+      this.setAttribute("open", "");
+    });
+    const usuario = userEvent.setup();
+    render(<SorteoApp />);
+
+    expect(
+      screen.getByText(/Al sortear, declaras contar con el consentimiento/),
+    ).toBeInTheDocument();
+    await usuario.click(
+      screen.getByRole("button", { name: "Ver aviso de uso y privacidad" }),
+    );
+    expect(screen.getByRole("dialog", { hidden: true })).toHaveAttribute("open");
+    // @ts-expect-error se elimina el doble para volver al estado de jsdom.
+    delete HTMLDialogElement.prototype.showModal;
   });
 });

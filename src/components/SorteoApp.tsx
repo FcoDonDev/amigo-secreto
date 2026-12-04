@@ -6,9 +6,11 @@ import ParticipantForm, {
 } from "@/components/ParticipantForm";
 import ParticipantTable from "@/components/ParticipantTable";
 import ConfiguracionSorteo, {
+  CONFIG_INICIAL,
   esConfiguracionValida,
   type EstadoConfig,
 } from "@/components/ConfiguracionSorteo";
+import AvisoLegal from "@/components/AvisoLegal";
 import Exclusiones from "@/components/Exclusiones";
 import SorteoButton from "@/components/SorteoButton";
 import Celebracion from "@/components/Celebracion";
@@ -21,6 +23,12 @@ import {
   IconoUsuarios,
 } from "@/components/iconos";
 import type { Exclusion } from "@/lib/sorteo";
+import {
+  ACCION_RECAPTCHA,
+  MAX_PARTICIPANTES,
+  RECAPTCHA_SITE_KEY,
+} from "@/lib/configuracion";
+import { cargarRecaptcha, obtenerTokenRecaptcha } from "@/lib/recaptchaCliente";
 
 type EstadoMensaje =
   | { tipo: "exito"; texto: string }
@@ -82,12 +90,7 @@ const CLASES_BLOQUE =
 /** Orquesta el flujo completo: agregar participantes → opciones → sortear. */
 export default function SorteoApp() {
   const [participantes, setParticipantes] = useState<Participante[]>([]);
-  const [config, setConfig] = useState<EstadoConfig>({
-    tipo: "individual",
-    cantidadAmigos: 2,
-    montoMinimo: "",
-    montoMaximo: "",
-  });
+  const [config, setConfig] = useState<EstadoConfig>(CONFIG_INICIAL);
   const [exclusiones, setExclusiones] = useState<Exclusion[]>([]);
   const [cargando, setCargando] = useState(false);
   const [mensaje, setMensaje] = useState<EstadoMensaje>(null);
@@ -95,6 +98,12 @@ export default function SorteoApp() {
   const referenciaMensaje = useRef<HTMLParagraphElement>(null);
 
   const configValida = esConfiguracionValida(config, participantes.length);
+  const lleno = participantes.length >= MAX_PARTICIPANTES;
+
+  // Precarga reCAPTCHA (y su insignia) para que el sorteo no espere el script.
+  useEffect(() => {
+    if (RECAPTCHA_SITE_KEY) cargarRecaptcha(RECAPTCHA_SITE_KEY).catch(() => {});
+  }, []);
 
   // Tras un sorteo exitoso el anuncio debe ser visible y anunciado: se mueve
   // el foco al banner y se desplaza la vista hacia él.
@@ -110,6 +119,9 @@ export default function SorteoApp() {
   }, [mensaje]);
 
   function agregar(p: Participante): string | null {
+    if (participantes.length >= MAX_PARTICIPANTES) {
+      return `El sorteo admite como máximo ${MAX_PARTICIPANTES} participantes.`;
+    }
     const duplicado = participantes.some(
       (x) => x.correo.toLowerCase() === p.correo.toLowerCase(),
     );
@@ -171,6 +183,9 @@ export default function SorteoApp() {
     if (config.tipo === "multiple") {
       opciones.cantidadAmigos = config.cantidadAmigos;
     }
+    if (config.nombreEvento.trim() !== "") {
+      opciones.nombreEvento = config.nombreEvento.trim();
+    }
     if (minimo !== undefined || maximo !== undefined) {
       opciones.montoSugerido = {
         ...(minimo !== undefined ? { minimo } : {}),
@@ -184,11 +199,32 @@ export default function SorteoApp() {
     setCargando(true);
     setMensaje(null);
     setCelebrando(false);
+
+    let recaptchaToken: string | undefined;
+    try {
+      recaptchaToken = await obtenerTokenRecaptcha(
+        RECAPTCHA_SITE_KEY,
+        ACCION_RECAPTCHA,
+      );
+    } catch {
+      setMensaje({
+        tipo: "error",
+        texto:
+          "No se pudo cargar la verificación anti-bots (reCAPTCHA). Revisa tu conexión o desactiva bloqueadores para este sitio y vuelve a intentarlo.",
+      });
+      setCargando(false);
+      return;
+    }
+
     try {
       const respuesta = await fetch("/api/sorteo", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ participantes, opciones: construirOpciones() }),
+        body: JSON.stringify({
+          participantes,
+          opciones: construirOpciones(),
+          ...(recaptchaToken ? { recaptchaToken } : {}),
+        }),
       });
       const cuerpo = await respuesta.json();
 
@@ -258,6 +294,14 @@ export default function SorteoApp() {
             icono={<IconoUsuarios className="h-5 w-5" />}
           />
           <ParticipantForm alAgregar={agregar} />
+          <p
+            className={`mt-2 text-xs ${lleno ? "text-peligro" : "text-texto-suave"}`}
+            aria-live="polite"
+          >
+            {lleno
+              ? `Llegaste al máximo de ${MAX_PARTICIPANTES} participantes.`
+              : `Hasta ${MAX_PARTICIPANTES} participantes por sorteo.`}
+          </p>
           <div className="mt-6 border-t border-borde pt-5">
             <ParticipantTable participantes={participantes} alEliminar={eliminar} />
           </div>
@@ -354,6 +398,12 @@ export default function SorteoApp() {
               únicamente a quién le toca regalar.
             </span>
           </p>
+          {/* div y no p: el aviso incluye un <dialog>, que no cabe en un <p>. */}
+          <div className="mt-3 text-xs text-texto-suave">
+            Al sortear, declaras contar con el consentimiento de los
+            participantes para usar sus correos.{" "}
+            <AvisoLegal etiqueta="Ver aviso de uso y privacidad" />
+          </div>
         </section>
       </div>
 

@@ -1,0 +1,231 @@
+# amigo-secreto — Azure DevOps Pipeline
+# Build Next.js standalone (npm) + deploy FTP (cPanel → Setup Node.js App / Passenger)
+#
+# Variable groups
+#   - build-amigo-secreto     : variables NEXT_PUBLIC_* (se incrustan al compilar; una sola build para DEV y PRD)
+#                               NEXT_PUBLIC_RECAPTCHA_SITE_KEY (obligatoria; la clave debe tener registrados ambos dominios)
+#                               NEXT_PUBLIC_MAX_PARTICIPANTES, NEXT_PUBLIC_REPO_URL,
+#                               NEXT_PUBLIC_RESPONSABLE, NEXT_PUBLIC_CONTACTO_CORREO (opcionales)
+#   - ftp-hosting-[dev|prd]   : cuenta y credenciales del hosting FTP (FTP_DOMAIN con ftp:// o ftps://, FTP_USER, FTP_PASSWORD — secretos)
+#   - amigo-secreto-[dev|prd] : FTP_APP_PATH (raíz de la aplicación en cPanel, fuera de public_html), SITE_URL (opcional)
+#
+# Las variables de servidor (SMTP_*, RECAPTCHA_SECRET_KEY, límites) NO pasan por el pipeline:
+# se definen en cPanel → Setup Node.js App → Environment variables.
+#
+# Estructura en el hosting (raíz de la aplicación = FTP_APP_PATH):
+#   app/              ← salida standalone de Next (archivo de inicio en cPanel: app/server.js)
+#   tmp/restart.txt   ← al subirlo, Passenger reinicia la app en la próxima solicitud
+# La app va en app/ porque el Node Selector de CloudLinux reemplaza node_modules de la
+# raíz por un symlink a su entorno virtual, y el standalone trae su propio node_modules.
+#
+# El .htaccess que genera cPanel no se toca. HTTPS se fuerza desde cPanel → Dominios.
+
+trigger:
+- main
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+# ─────────────────────────────────────────
+# STAGE 1: Build
+# ─────────────────────────────────────────
+
+- stage: Build
+  variables:
+  - group: build-amigo-secreto
+  displayName: 'Build'
+  jobs:
+  - job: BuildJob
+    steps:
+    - task: NodeTool@0
+      inputs:
+        versionSource: 'spec'
+        versionSpec: '22.x'
+      displayName: 'Install Node.js'
+
+    - script: |
+        if [ -z "$NEXT_PUBLIC_RECAPTCHA_SITE_KEY" ]; then
+          echo "##vso[task.logissue type=error]Falta NEXT_PUBLIC_RECAPTCHA_SITE_KEY en build-amigo-secreto: en producción la API rechazaría todos los sorteos."
+          exit 1
+        fi
+        npm ci
+        npm run lint
+        npm run test
+        npm run build
+        npx tsc --noEmit
+      displayName: 'npm ci, lint, test, build y tsc'
+
+    # El standalone no incluye los estáticos. sharp solo lo usa el optimizador de
+    # imágenes (desactivado en next.config.ts): se quita para subir menos archivos.
+    - bash: |
+        set -e
+        cp -r .next/static .next/standalone/.next/static
+        if [ -d public ]; then cp -r public .next/standalone/public; fi
+        rm -rf .next/standalone/node_modules/sharp .next/standalone/node_modules/@img
+        find .next/standalone -maxdepth 1 -name '.env*' -delete
+        echo "Archivos a subir: $(find .next/standalone -type f | wc -l)"
+      displayName: 'Prepare standalone'
+
+    - task: ArchiveFiles@2
+      inputs:
+        rootFolderOrFile: '$(Build.SourcesDirectory)/.next/standalone'
+        includeRootFolder: false
+        archiveType: 'zip'
+        archiveFile: '$(Build.ArtifactStagingDirectory)/$(Build.BuildId).zip'
+        replaceExistingArchive: true
+
+    # Publica $(Build.BuildId).zip en el artifact 'drop'
+    - task: PublishBuildArtifacts@1
+      inputs:
+        PathtoPublish: '$(Build.ArtifactStagingDirectory)'
+        ArtifactName: 'drop'
+        publishLocation: 'Container'
+
+# ─────────────────────────────────────────
+# STAGE 2: Deploy to DEV vía FTP
+# ─────────────────────────────────────────
+
+- stage: DeployDev
+  variables:
+  - group: ftp-hosting-dev
+  - group: amigo-secreto-dev
+  displayName: 'Deploy FTP - Dev'
+  dependsOn: Build
+  condition: succeeded()
+  jobs:
+  - deployment: Deploy
+    displayName: 'FTP Upload + reinicio'
+    environment: 'development'
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - task: ExtractFiles@1
+            displayName: 'Extract zip'
+            inputs:
+              archiveFilePatterns: '$(Pipeline.Workspace)/drop/$(Build.BuildId).zip'
+              destinationFolder: '$(Pipeline.Workspace)/drop/extracted'
+              cleanDestinationFolder: true
+
+          - task: FtpUpload@2
+            displayName: 'FTP Upload app/'
+            inputs:
+              credentialsOption: inputs
+              serverUrl: '$(FTP_DOMAIN)'
+              username: '$(FTP_USER)'
+              password: '$(FTP_PASSWORD)'
+              rootDirectory: '$(Pipeline.Workspace)/drop/extracted'
+              remoteDirectory: '$(FTP_APP_PATH)/app'
+              preservePaths: true
+              trustSSL: true
+              clean: false
+              cleanContents: false
+
+          # Passenger reinicia la app al detectar un tmp/restart.txt nuevo
+          - bash: |
+              host="${FTP_DOMAIN#*://}"
+              date -u +%FT%TZ > restart.txt
+              curl --ssl-reqd --insecure --fail --ftp-create-dirs \
+                --user "$FTP_USER:$FTP_PASSWORD" \
+                -T restart.txt \
+                "ftp://$host$FTP_APP_PATH/tmp/restart.txt"
+            displayName: 'Restart app (tmp/restart.txt)'
+            env:
+              FTP_DOMAIN: $(FTP_DOMAIN)
+              FTP_APP_PATH: $(FTP_APP_PATH)
+              FTP_USER: $(FTP_USER)
+              FTP_PASSWORD: $(FTP_PASSWORD)
+
+          - bash: |
+              if [ -z "$SITE_URL" ]; then
+                echo "SITE_URL sin definir: verificación omitida"
+                exit 0
+              fi
+              # Reintentos: Passenger tarda unos segundos en levantar la app tras el reinicio
+              for i in $(seq 1 12); do
+                code=$(curl -s --max-time 30 -o /dev/null -w '%{http_code}' "https://$SITE_URL/api/salud")
+                echo "Intento $i: HTTP $code"
+                [ "$code" = "200" ] && exit 0
+                sleep 10
+              done
+              curl -v --max-time 30 -o /dev/null "https://$SITE_URL/api/salud" 2>&1 | tail -5 || true
+              echo "##vso[task.logissue type=error]Se esperaba HTTP 200, se obtuvo $code"
+              exit 1
+            displayName: 'Verify HTTP 200 (/api/salud)'
+            env:
+              SITE_URL: $(SITE_URL)
+
+# ─────────────────────────────────────────
+# STAGE 3: Deploy to PRD vía FTP
+# ─────────────────────────────────────────
+
+- stage: DeployPrd
+  variables:
+  - group: ftp-hosting-prd
+  - group: amigo-secreto-prd
+  displayName: 'Deploy FTP - PRD'
+  dependsOn: DeployDev
+  condition: succeeded()
+  jobs:
+  - deployment: Deploy
+    displayName: 'FTP Upload + reinicio'
+    environment: 'production'
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - task: ExtractFiles@1
+            displayName: 'Extract zip'
+            inputs:
+              archiveFilePatterns: '$(Pipeline.Workspace)/drop/$(Build.BuildId).zip'
+              destinationFolder: '$(Pipeline.Workspace)/drop/extracted'
+              cleanDestinationFolder: true
+
+          - task: FtpUpload@2
+            displayName: 'FTP Upload app/'
+            inputs:
+              credentialsOption: inputs
+              serverUrl: '$(FTP_DOMAIN)'
+              username: '$(FTP_USER)'
+              password: '$(FTP_PASSWORD)'
+              rootDirectory: '$(Pipeline.Workspace)/drop/extracted'
+              remoteDirectory: '$(FTP_APP_PATH)/app'
+              preservePaths: true
+              trustSSL: true
+              clean: false
+              cleanContents: false
+
+          # Passenger reinicia la app al detectar un tmp/restart.txt nuevo
+          - bash: |
+              host="${FTP_DOMAIN#*://}"
+              date -u +%FT%TZ > restart.txt
+              curl --ssl-reqd --insecure --fail --ftp-create-dirs \
+                --user "$FTP_USER:$FTP_PASSWORD" \
+                -T restart.txt \
+                "ftp://$host$FTP_APP_PATH/tmp/restart.txt"
+            displayName: 'Restart app (tmp/restart.txt)'
+            env:
+              FTP_DOMAIN: $(FTP_DOMAIN)
+              FTP_APP_PATH: $(FTP_APP_PATH)
+              FTP_USER: $(FTP_USER)
+              FTP_PASSWORD: $(FTP_PASSWORD)
+
+          - bash: |
+              if [ -z "$SITE_URL" ]; then
+                echo "SITE_URL sin definir: verificación omitida"
+                exit 0
+              fi
+              # Reintentos: Passenger tarda unos segundos en levantar la app tras el reinicio
+              for i in $(seq 1 12); do
+                code=$(curl -s --max-time 30 -o /dev/null -w '%{http_code}' "https://$SITE_URL/api/salud")
+                echo "Intento $i: HTTP $code"
+                [ "$code" = "200" ] && exit 0
+                sleep 10
+              done
+              curl -v --max-time 30 -o /dev/null "https://$SITE_URL/api/salud" 2>&1 | tail -5 || true
+              echo "##vso[task.logissue type=error]Se esperaba HTTP 200, se obtuvo $code"
+              exit 1
+            displayName: 'Verify HTTP 200 (/api/salud)'
+            env:
+              SITE_URL: $(SITE_URL)

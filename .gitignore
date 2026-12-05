@@ -43,6 +43,3 @@ next-env.d.ts
 
 # herramientas locales del agente (skills de terceros), no se versionan
 /.opencode/
-
-# paquetes de despliegue
-/dist/

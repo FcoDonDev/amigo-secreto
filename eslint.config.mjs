@@ -12,9 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
-    // Herramientas locales del agente y paquetes de despliegue.
+    // Herramientas locales del agente (no versionadas).
     ".opencode/**",
-    "dist/**",
   ]),
 ]);
 

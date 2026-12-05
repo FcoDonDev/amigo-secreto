@@ -106,7 +106,7 @@ La plantilla completa está en [`.env.example`](.env.example). Hay dos tipos:
   definen en cPanel → Setup Node.js App → *Environment variables*.
 - **De compilación (`NEXT_PUBLIC_*`):** Next las incrusta en el bundle al
   ejecutar `next build`, así que deben existir **en la máquina que compila**
-  (por ejemplo en `.env.production.local`). Definirlas en cPanel no tiene
+  (en el pipeline, el grupo de variables `build-amigo-secreto`). Definirlas en cPanel no tiene
   efecto.
 
 | Variable | Tipo | Descripción |
@@ -193,20 +193,22 @@ src/
 
 Cada módulo tiene sus pruebas a su lado (`*.test.ts` / `*.test.tsx`).
 
-## Despliegue (cPanel)
+## Despliegue (cPanel + Azure DevOps)
 
-La lista completa de requisitos y pasos está en
-[`REQUISITOS-DESPLIEGUE.md`](REQUISITOS-DESPLIEGUE.md). En resumen:
+El despliegue lo hace el pipeline [`azure-pipelines.yml`](azure-pipelines.yml)
+en cada push a `main`:
 
-```bash
-# Con las variables NEXT_PUBLIC_* en .env.production.local
-npm run empaquetar   # lint, pruebas, build, tsc → dist/amigo-secreto-<versión>.tar.gz
-```
+1. **Build** (Node 22): `npm ci`, lint, pruebas, `next build` (salida
+   `standalone`) y `tsc`. Las variables `NEXT_PUBLIC_*` vienen del grupo de
+   variables `build-amigo-secreto`.
+2. **DeployDev → DeployPrd**: sube el standalone por FTP a `app/` dentro de la
+   raíz de la aplicación en cPanel, reinicia Passenger con `tmp/restart.txt` y
+   verifica `GET /api/salud`.
 
-El paquete trae un `server.js` de inicio para Passenger y la app compilada en
-`app/` (salida `standalone` de Next). Se sube a la raíz de la aplicación en
-cPanel, fuera de `public_html`, y las variables de ejecución se definen en la
-interfaz de cPanel. El paquete nunca incluye archivos `.env`.
+En cPanel → Setup Node.js App la app usa Node 22, archivo de inicio
+`app/server.js`, raíz fuera de `public_html` y las variables de ejecución
+(SMTP, reCAPTCHA). El `.htaccess` que genera cPanel no se modifica. La lista
+completa está en [`REQUISITOS-DESPLIEGUE.md`](REQUISITOS-DESPLIEGUE.md).
 
 ## Notas
 

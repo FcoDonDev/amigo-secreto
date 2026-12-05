@@ -24,7 +24,9 @@ Estado: `[ ]` pendiente · `[x]` hecho · `[~]` en curso o por validar.
 | Repositorio | **Público**. La URL es parametrizable: puede ser un repo dedicado o una subcarpeta del repo de experimentos (`aprendiendo-vibe-coding-amigo-secreto`) |
 | SMTP | El servidor de correo del **mismo hosting** cPanel |
 | Aviso de uso y privacidad | **Botón en el footer** que abre un **modal** |
-| Node.js en el hosting | **20.20.2** (cumple el mínimo de Next 16.4, que es ≥ 20.9) |
+| Node.js | **22.x**: 22.23.4 en el hosting y `22.x` en el pipeline (Next 16.4 exige ≥ 20.9) |
+| Despliegue | **Pipeline de Azure DevOps** (`azure-pipelines.yml`): build en el agente y subida por FTP directa a `app/` |
+| `.htaccess` | **No se sube**: se conserva el que genera cPanel. Sin modo mantenimiento en el pipeline |
 | Tono del aviso | El recomendado (versión 2), con fecha de última actualización |
 | Versión de Next | **16.4.6** (la 16.4.3 tenía avisos de seguridad; `npm audit` queda en 0) |
 
@@ -35,8 +37,9 @@ Estado: `[ ]` pendiente · `[x]` hecho · `[~]` en curso o por validar.
 Hay dos tipos y **la diferencia importa**:
 
 - **De compilación (`NEXT_PUBLIC_*`)**: Next las incrusta en el bundle al
-  ejecutar `next build`. Tienen que existir **en la máquina donde se compila**
-  (WSL o CI). Definirlas en cPanel no tiene efecto.
+  ejecutar `next build`. Se definen en el grupo de variables
+  **`build-amigo-secreto`** de Azure DevOps (etapa Build). Definirlas en cPanel
+  no tiene efecto.
 - **De ejecución**: se leen en el servidor en cada petición. Se definen en
   cPanel → *Environment variables*.
 
@@ -268,35 +271,36 @@ participantes, token enviado).
 - [ ] **MAIL-6** Probar la entrega a Gmail, Outlook y Hotmail: que llegue a la
   bandeja de entrada y que el puntaje en mail-tester.com sea ≥ 9/10.
 
-## 7. Compilación y empaquetado
+## 7. Pipeline de Azure DevOps (`azure-pipelines.yml`)
 
-- [x] **BLD-1** `output: "standalone"` en `next.config.ts`.
-- [~] **BLD-2** Compilar **fuera del hosting** (WSL o GitHub Actions). El plan
-  compartido limita la RAM (LVE) y `next build` con Turbopack puede quedarse
-  sin memoria. Conviene compilar con **Node 20** (`nvm use 20`) para igualar el
-  entorno de ejecución.
-  *Estado:* el script avisa si no se compila con Node 20. El paquete de prueba
-  se compiló con Node 24 en WSL; falta repetirlo con Node 20.
-- [x] **BLD-3** Script `scripts/empaquetar.sh`:
-  1. `npm ci`
-  2. `npm run lint`, `npx tsc --noEmit`, `npm run test`
-  3. `npm run build` (con las variables `NEXT_PUBLIC_*` definidas)
-  4. Copiar `public/` → `.next/standalone/public/` y `.next/static/` →
-     `.next/standalone/.next/static/`
-  5. Armar `dist/amigo-secreto-<versión>.tar.gz` (sin `.env`) con esta estructura:
-
-     ```
-     server.js          ← archivo de inicio para Passenger (1 línea)
-     app/               ← contenido de .next/standalone
-       server.js
-       node_modules/
-       .next/
-       public/
-     ```
-
-     y el `server.js` de la raíz: `require("./app/server.js");`
-- [x] **BLD-4** Verificar el paquete en local:
-  `NODE_ENV=production node server.js` y una prueba de la página y de la API.
+- [x] **BLD-1** `output: "standalone"` en `next.config.ts` (y
+  `images.unoptimized`, que permite quitar `sharp` del paquete).
+- [x] **BLD-2** Compilar **fuera del hosting**, en el agente de Azure DevOps con
+  Node `22.x`. El plan compartido limita la RAM (LVE) y `next build` podría
+  quedarse sin memoria en el servidor.
+- [x] **BLD-3** Etapa **Build**: `npm ci`, lint, pruebas, `next build`,
+  `tsc`; copia `.next/static` (y `public/` si existe) al standalone, quita
+  `sharp`/`@img` y cualquier `.env*`, y publica el zip en el artifact `drop`.
+  Falla si falta `NEXT_PUBLIC_RECAPTCHA_SITE_KEY`.
+- [x] **BLD-4** Etapas **DeployDev → DeployPrd**: `FtpUpload@2` del standalone a
+  `$(FTP_APP_PATH)/app` (sin limpiar), `curl` de `tmp/restart.txt` para que
+  Passenger reinicie y verificación de `GET /api/salud` = 200 con reintentos.
+  Reproducido en local (build limpio con `npm ci`, ~1200 archivos, arranque con
+  `node app/server.js` desde la raíz).
+- [ ] **BLD-5** Crear en Azure DevOps los grupos de variables:
+  - `build-amigo-secreto`: `NEXT_PUBLIC_RECAPTCHA_SITE_KEY` (la clave debe
+    tener registrados los dominios de DEV y PRD, porque se compila una sola
+    vez), y opcionales `NEXT_PUBLIC_MAX_PARTICIPANTES`, `NEXT_PUBLIC_REPO_URL`,
+    `NEXT_PUBLIC_RESPONSABLE`, `NEXT_PUBLIC_CONTACTO_CORREO`.
+  - `ftp-hosting-dev` / `ftp-hosting-prd`: `FTP_DOMAIN` (con `ftp://` o
+    `ftps://`), `FTP_USER`, `FTP_PASSWORD` (secreto). Puede ser el mismo del blog.
+  - `amigo-secreto-dev` / `amigo-secreto-prd`: `FTP_APP_PATH` (p. ej.
+    `/apps/amigo-secreto`, ruta vista desde el FTP) y `SITE_URL` (opcional,
+    sin `https://`).
+- [ ] **BLD-6** Crear los environments `development` y `production` (con
+  aprobación manual en `production`, si se desea).
+- [ ] **BLD-7** La cuenta FTP debe ver la raíz de la aplicación (fuera de
+  `public_html`): usar la cuenta principal de cPanel o una con raíz en el home.
 
 > **Por qué la subcarpeta `app/`:** el Node Selector de CloudLinux (el entorno
 > virtual `nodevenv` que muestra cPanel) **reemplaza `node_modules` de la raíz
@@ -304,32 +308,37 @@ participantes, token enviado).
 > del standalone chocaría con eso. Dentro de `app/` no hay conflicto, y el
 > `server.js` de Next hace `chdir` a su propia carpeta.
 >
-> **Plan B** (si lo anterior falla): subir `package.json` + `.next/` +
-> `public/`, ejecutar **"Ejecutar NPM Install"** desde cPanel (solo instala las
-> dependencias de producción en el entorno virtual) y usar un archivo de inicio
-> que arranque `next start` de forma programática.
+> **Despliegue directo:** mientras dura la subida (varios minutos, archivo por
+> archivo) la versión anterior sigue corriendo y puede fallar en solicitudes
+> sueltas; se acepta por el bajo tráfico. Con `clean: false` quedan en
+> `app/.next` fragmentos de versiones anteriores: no afectan y se pueden borrar
+> a mano de vez en cuando.
 
 ## 8. Configuración en cPanel → Setup Node.js App
 
-- [ ] **CP-1** Versión de Node.js: **20.20.2**.
+- [ ] **CP-1** Versión de Node.js: **22.23.4**.
 - [ ] **CP-2** Modo de aplicación: **Production** (`NODE_ENV=production`).
 - [ ] **CP-3** Raíz de la aplicación: **fuera de `public_html`**, p. ej.
   `apps/amigo-secreto`. Si queda dentro de `public_html`, Apache podría servir
   directamente archivos como `.env`, el código o `node_modules` a través del
   dominio principal.
 - [ ] **CP-4** URL de la aplicación: `<subdominio>.<dominio>`.
-- [ ] **CP-5** Archivo de inicio: `server.js` (el de la raíz, ver BLD-3).
+- [ ] **CP-5** Archivo de inicio: **`app/server.js`** (ruta relativa a la raíz de
+  la aplicación). Validar que cPanel la acepte en el primer despliegue.
 - [ ] **CP-6** Archivo de log de Passenger: fuera de `public_html`, p. ej.
   `logs/amigo-secreto-passenger.log`. Ver AVI-4 sobre no registrar datos
   personales.
 - [ ] **CP-7** Variables de entorno de ejecución (sección *Environment
   variables*). Sin `PORT` (ENV-3).
-- [ ] **CP-8** No hace falta "Ejecutar NPM Install" con el standalone (solo
-  en el plan B).
-- [ ] **CP-9** Subir y descomprimir el `.tar.gz` con el Administrador de archivos (o
-  SSH/SFTP) y luego **Reiniciar**.
+- [ ] **CP-8** No ejecutar "Ejecutar NPM Install": el standalone trae sus
+  dependencias en `app/node_modules`.
+- [ ] **CP-9** Crear la app en cPanel **antes** del primer pipeline (raíz,
+  archivo de inicio y variables). El pipeline solo sube archivos y reinicia.
 - [ ] **CP-10** SSL: AutoSSL activo para `<subdominio>.<dominio>` y redirección
-  a HTTPS (*Dominios → Force HTTPS Redirect*, o `.htaccess`).
+  a HTTPS desde *Dominios → Forzar redireccionamiento HTTPS* (no se edita el
+  `.htaccess` que genera cPanel).
+- [ ] **CP-11** Mantenimiento (manual, si alguna vez hace falta): *Detener
+  aplicación* en cPanel.
 
 ## 9. Prueba de humo en producción
 
@@ -353,8 +362,8 @@ participantes, token enviado).
 
 - [ ] **OPS-1** Monitoreo de disponibilidad sobre `/api/salud`.
 - [ ] **OPS-2** Rotación o revisión periódica del log de Passenger.
-- [ ] **OPS-3** Procedimiento de actualización: empaquetar, subir, reemplazar
-  `app/` y reiniciar. Volver atrás = conservar el `.tar.gz` anterior.
+- [ ] **OPS-3** Actualizar = merge a `main` (el pipeline compila, sube y
+  reinicia). Volver atrás = re-ejecutar el pipeline de una build anterior.
 - [ ] **OPS-4** Revisar las dependencias (`npm audit`, parches de Next) antes de
   cada temporada (noviembre).
 
@@ -373,12 +382,13 @@ participantes, token enviado).
 - **Orden de controles en `POST /api/sorteo`:** 415 → 403 (Origin) → 413 →
   400 (JSON) → reCAPTCHA (403/503) → validación (400) → sorteo (400) →
   límite (429) → envío (200/502).
-- **El build copia `.env` al standalone:** `scripts/empaquetar.sh` lo elimina
-  y falla si algún `.env` queda dentro del paquete.
-- **Paquete:** `npm run empaquetar` genera `dist/amigo-secreto-<versión>.tar.gz`
-  (≈ 12 MB). Se probó localmente: `/` 200, `/api/salud` 200, 404, cabeceras de
-  seguridad, 415/403/503 en la API sin secreto y 403 con secreto sin token.
+- **El build copia los `.env*` al standalone:** el pipeline los borra antes de
+  comprimir (en el agente no hay `.env`, pero se mantiene como resguardo).
+- **Paquete:** se probó localmente: `/` 200, `/api/salud` 200, 404, cabeceras
+  de seguridad, 415/403/503 en la API sin secreto y 403 con secreto sin token.
   El envío real por SMTP queda para la prueba de humo (SMK-2).
+- **Solo npm:** `node_modules` instalado con pnpm usa symlinks (`.pnpm`) que
+  el FTP no puede subir. El pipeline usa `npm ci` sobre `package-lock.json`.
 
 ---
 
@@ -389,5 +399,5 @@ participantes, token enviado).
 3. Aviso legal y enlace al repo (AVI, REP)
 4. Seguridad HTTP y calidad (SEG)
 5. Correo (MAIL), en paralelo desde ya porque los DNS tardan en propagarse
-6. Empaquetado y despliegue (BLD, CP)
+6. Pipeline y despliegue (BLD, CP)
 7. Prueba de humo (SMK) y operación (OPS)

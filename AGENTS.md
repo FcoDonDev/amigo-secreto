@@ -25,11 +25,11 @@ Aplicación "Amigo Secreto": app de página única con Next.js 16 App Router e i
 - Convención: archivos de pruebas junto al módulo (`*.test.ts` para código de servidor, `*.test.tsx` para componentes React con @testing-library/jsdom).
 - No hay script de `typecheck`; ejecutar `npx tsc --noEmit` explícitamente para verificar tipos. (Nota: `LayoutProps` en `layout.tsx` se genera en `.next/types/` con la primera `next build`/`next dev`; si `tsc` falla por ese símbolo, correr `npm run build` primero.)
 - Comprobaciones: `npm run lint` (eslint, flat config), `npx tsc --noEmit`, `npm run test` y `npm run build` para una verificación completa. `next dev`/`next build` usan Turbopack.
-- Despliegue: `npm run empaquetar` (`scripts/empaquetar.sh`) corre todas las comprobaciones y genera `dist/amigo-secreto-<versión>.tar.gz` para cPanel. La lista de requisitos y su estado vive en `REQUISITOS-DESPLIEGUE.md`: marcar ahí lo que se complete.
+- Despliegue: pipeline de Azure DevOps en `azure-pipelines.yml` (Node 22, `npm ci` → lint → test → build → tsc → FTP del standalone a `app/` en cPanel y reinicio con `tmp/restart.txt`). Usar solo npm: un `node_modules` de pnpm trae symlinks que el FTP no sube. La lista de requisitos y su estado vive en `REQUISITOS-DESPLIEGUE.md`: marcar ahí lo que se complete.
 
 ## Entorno y comportamientos a tener en cuenta
 
-- Todas las variables están documentadas en `.env.example`. En desarrollo van en `.env.local`/`.env`; en producción, las de ejecución se definen en cPanel.
+- Todas las variables están documentadas en `.env.example`. En desarrollo van en `.env.local`/`.env`; en producción, las de ejecución se definen en cPanel y las `NEXT_PUBLIC_*` en el grupo de variables `build-amigo-secreto` de Azure DevOps.
 - Variables `NEXT_PUBLIC_*` (`RECAPTCHA_SITE_KEY`, `MAX_PARTICIPANTES`, `REPO_URL`, `RESPONSABLE`, `CONTACTO_CORREO`) se **incrustan al compilar** y se leen solo en `src/lib/configuracion.ts`, siempre como `process.env.NEXT_PUBLIC_X` literal.
 - SMTP: `SMTP_HOST` (+ opcionales `SMTP_PORT`/`SMTP_USER`/`SMTP_PASS`/`SMTP_FROM`). Si falta `SMTP_HOST`, el fallo es diferido: solo aparece cuando la API intenta enviar por primera vez.
 - reCAPTCHA (`src/lib/recaptcha.ts`): falla cerrado en producción (sin `RECAPTCHA_SECRET_KEY` → 503, token inválido → 403). Fuera de producción se omite sin secreto o con `RECAPTCHA_DESACTIVADO=true`. No debilitar esta regla.
@@ -45,3 +45,11 @@ Aplicación "Amigo Secreto": app de página única con Next.js 16 App Router e i
 - Los `route.ts` solo pueden exportar los handlers HTTP: constantes o utilidades compartidas van en `src/lib/` (por ejemplo, el limitador en `limite.ts`, que expone `reiniciarLimitadorSorteos()` para las pruebas).
 - Las cabeceras de seguridad (CSP sin nonces, HSTS, etc.) se definen en `src/lib/cabeceras.ts`; si se agrega un tercero (script, iframe, fetch), actualizar la CSP y su prueba.
 - Tailwind CSS v4 se integra vía `turbopack.rules` en `next.config.ts`, no por la configuración de PostCSS. `cacheComponents: true` y `partialPrefetching: true` están activados.
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

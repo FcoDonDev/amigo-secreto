@@ -4,9 +4,13 @@ import { cabecerasSeguridad } from "./src/lib/cabeceras";
 const esDesarrollo = process.env.NODE_ENV !== "production";
 
 const nextConfig: NextConfig = {
-  // Genera .next/standalone con server.js y solo las dependencias necesarias,
-  // para desplegar en cPanel (Passenger) sin `npm install` en el servidor.
+  // Genera .next/standalone con solo las dependencias necesarias, para
+  // desplegar en cPanel (LiteSpeed, arranque con deploy/inicio.js) sin
+  // `npm install` en el servidor.
   output: "standalone",
+  // Identificador de la build (Build.BuildId de Azure DevOps): /api/salud lo
+  // devuelve para que el pipeline sepa cuándo la nueva versión está activa.
+  env: { DEPLOY_ID: process.env.BUILD_BUILDID ?? "local" },
   // La app no usa next/image. Sin optimizador de imágenes, sharp/libvips no
   // se carga nunca y el pipeline lo quita del paquete (~20 MB y cientos de
   // archivos menos que subir por FTP).

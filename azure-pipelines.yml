@@ -1,34 +1,40 @@
 # amigo-secreto — Azure DevOps Pipeline
-# Build Next.js standalone (npm) + deploy FTP (cPanel → Setup Node.js App / LiteSpeed)
+# Build Next.js standalone (npm) + deploy a cPanel (Setup Node.js App / LiteSpeed)
+# con el flujo "zip + cron": el pipeline deja un zip por FTPS y un cron del hosting
+# (deploy/deploy.sh) lo instala. cPanel no ofrece SSH ni API utilizable.
 #
 # Variable groups
-#   - build-amigo-secreto     : variables NEXT_PUBLIC_* (se incrustan al compilar)
-#                               NEXT_PUBLIC_RECAPTCHA_SITE_KEY (obligatoria)
-#                               NEXT_PUBLIC_MAX_PARTICIPANTES, NEXT_PUBLIC_REPO_URL,
-#                               NEXT_PUBLIC_RESPONSABLE, NEXT_PUBLIC_CONTACTO_CORREO (opcionales)
-#   - ftp-hosting-prd         : cuenta y credenciales del hosting FTP (FTP_DOMAIN con ftp:// o ftps://, FTP_USER, FTP_PASSWORD — secretos)
-#   - amigo-secreto-prd       : FTP_APP_PATH (raíz de la aplicación en cPanel, fuera de public_html), SITE_URL (opcional)
+#   - build-amigo-secreto : NEXT_PUBLIC_* (se incrustan al compilar)
+#                           NEXT_PUBLIC_RECAPTCHA_SITE_KEY (obligatoria)
+#                           NEXT_PUBLIC_MAX_PARTICIPANTES, NEXT_PUBLIC_REPO_URL,
+#                           NEXT_PUBLIC_RESPONSABLE, NEXT_PUBLIC_CONTACTO_CORREO (opcionales)
+#   - ftp-hosting-prd     : FTP_HOST (hostname sin esquema, con certificado TLS válido),
+#                           FTP_USER, FTP_PASSWORD (secreto)
+#   - amigo-secreto-prd   : FTP_APP_PATH (raíz de la app VISTA DESDE LA CUENTA FTP; "/"
+#                           si la cuenta FTP tiene esa carpeta como raíz),
+#                           SITE_URL (obligatoria, sin https://)
 #
-# Las variables de servidor (SMTP_*, RECAPTCHA_SECRET_KEY, límites) NO pasan por el pipeline:
-# se definen en cPanel → Setup Node.js App → Environment variables.
+# Las variables de servidor (SMTP_*, RECAPTCHA_SECRET_KEY, límites) NO pasan por el
+# pipeline: se definen en cPanel → Setup Node.js App → Environment variables.
 #
-# Estructura en el hosting (raíz de la aplicación = FTP_APP_PATH):
-#   app/              ← salida standalone de Next + inicio.js (archivo de inicio en cPanel: app/inicio.js)
-#   tmp/restart.txt   ← al subirlo, el selector reinicia la app en la próxima solicitud
-# La app va en app/ porque el Node Selector de CloudLinux reemplaza node_modules de la
-# raíz por un symlink a su entorno virtual, y el standalone trae su propio node_modules.
+# Estructura en el hosting (raíz de la aplicación, fuera de public_html):
+#   app/                 versión activa; archivo de inicio en cPanel: app/inicio.js
+#   inbox/release.zip    lo deja este pipeline; deploy.sh lo consume
+#   releases/            versiones anteriores (prev-*) y paquetes rechazados (failed-*)
+#   deploy.sh, deploy.log, tmp/restart.txt
 #
-# Archivo de inicio: el hosting corre LiteSpeed, que EMULA mod_passenger (no hay
-# Passenger real: ignora PassengerAppLogFile y su página de error es la de Phusion).
-# Su integrador de Node no arranca el server.js del standalone (startServer de Next),
-# pero sí deploy/inicio.js, que crea el servidor http igual que la app demo de cPanel
-# y lee la configuración de .next/required-server-files.json. Verificado en producción
-# (10-12-2026); cubierto por deploy/inicio.test.ts.
-#
-# El .htaccess que genera cPanel no se toca. HTTPS se fuerza desde cPanel → Dominios.
+# Archivo de inicio: el hosting corre LiteSpeed, que EMULA mod_passenger, y su
+# integrador de Node no arranca el server.js del standalone. deploy/inicio.js sí
+# (ver REQUISITOS-DESPLIEGUE.md, sección 11). El .htaccess de cPanel no se toca.
 
 trigger:
 - main
+
+pr: none
+
+# Si llegan dos ejecuciones seguidas, se despliegan en orden (con el check
+# "Exclusive lock" del environment production).
+lockBehavior: sequential
 
 pool:
   vmImage: ubuntu-latest
@@ -39,9 +45,9 @@ stages:
 # ─────────────────────────────────────────
 
 - stage: Build
+  displayName: 'Build'
   variables:
   - group: build-amigo-secreto
-  displayName: 'Build'
   jobs:
   - job: BuildJob
     steps:
@@ -51,116 +57,118 @@ stages:
         versionSpec: '22.x'
       displayName: 'Install Node.js'
 
-    - script: |
-        if [ -z "$NEXT_PUBLIC_RECAPTCHA_SITE_KEY" ]; then
+    # BUILD_BUILDID (predefinida) queda incrustada como DEPLOY_ID (next.config.ts)
+    # y /api/salud la devuelve: así el stage Deploy sabe cuándo está activa.
+    - bash: |
+        set -euo pipefail
+        if [ -z "${NEXT_PUBLIC_RECAPTCHA_SITE_KEY:-}" ]; then
           echo "##vso[task.logissue type=error]Falta NEXT_PUBLIC_RECAPTCHA_SITE_KEY en build-amigo-secreto: en producción la API rechazaría todos los sorteos."
           exit 1
         fi
         npm ci
         npm run lint
+        npx tsc --noEmit
         npm run test
         npm run build
-        npx tsc --noEmit
-      displayName: 'npm ci, lint, test, build y tsc'
+      displayName: 'npm ci, lint, tsc, test y build'
 
     # El standalone no incluye los estáticos. sharp solo lo usa el optimizador de
-    # imágenes (desactivado en next.config.ts): se quita para subir menos archivos.
-    # inicio.js es el archivo de inicio en cPanel (ver cabecera): se copia al standalone.
+    # imágenes (desactivado en next.config.ts). inicio.js es el archivo de inicio.
     - bash: |
-        set -e
-        cp -r .next/static .next/standalone/.next/static
-        if [ -d public ]; then cp -r public .next/standalone/public; fi
-        cp deploy/inicio.js .next/standalone/inicio.js
-        rm -rf .next/standalone/node_modules/sharp .next/standalone/node_modules/@img
-        find .next/standalone -maxdepth 1 -name '.env*' -delete
-        echo "Archivos a subir: $(find .next/standalone -type f | wc -l)"
-      displayName: 'Prepare standalone'
+        set -euo pipefail
+        S=.next/standalone
+        cp -r .next/static "$S/.next/static"
+        if [ -d public ]; then cp -r public "$S/public"; fi
+        cp deploy/inicio.js "$S/inicio.js"
+        echo -n "$(Build.BuildId)" > "$S/DEPLOY_ID"
+        rm -rf "$S/node_modules/sharp" "$S/node_modules/@img"
+        find "$S" -maxdepth 1 -name '.env*' -exec rm -rf {} +
+        if [ -n "$(find "$S" -type l)" ]; then
+          echo "##vso[task.logissue type=error]El standalone contiene symlinks (¿node_modules de pnpm?)."
+          exit 1
+        fi
+        echo "Archivos en el paquete: $(find "$S" -type f | wc -l)"
+        (cd "$S" && zip -qr -X "$(Build.ArtifactStagingDirectory)/release.zip" .)
+        unzip -l "$(Build.ArtifactStagingDirectory)/release.zip" | grep -E ' (inicio\.js|DEPLOY_ID|\.next/BUILD_ID)$'
+        ls -lh "$(Build.ArtifactStagingDirectory)/release.zip"
+      displayName: 'Prepare release.zip'
 
-    - task: ArchiveFiles@2
+    - task: PublishPipelineArtifact@1
       inputs:
-        rootFolderOrFile: '$(Build.SourcesDirectory)/.next/standalone'
-        includeRootFolder: false
-        archiveType: 'zip'
-        archiveFile: '$(Build.ArtifactStagingDirectory)/$(Build.BuildId).zip'
-        replaceExistingArchive: true
-
-    # Publica $(Build.BuildId).zip en el artifact 'drop'
-    - task: PublishBuildArtifacts@1
-      inputs:
-        PathtoPublish: '$(Build.ArtifactStagingDirectory)'
-        ArtifactName: 'drop'
-        publishLocation: 'Container'
+        targetPath: '$(Build.ArtifactStagingDirectory)/release.zip'
+        artifact: 'release'
+      displayName: 'Publish release.zip'
 
 # ─────────────────────────────────────────
-# STAGE 2: Deploy to PRD vía FTP
+# STAGE 2: Deploy (producción)
 # ─────────────────────────────────────────
 
-- stage: DeployPrd
+- stage: Deploy
+  displayName: 'Deploy - PRD'
+  dependsOn: Build
+  condition: succeeded()
   variables:
   - group: ftp-hosting-prd
   - group: amigo-secreto-prd
-  displayName: 'Deploy FTP - PRD'
-  dependsOn: Build
-  condition: succeeded()
   jobs:
   - deployment: Deploy
-    displayName: 'FTP Upload + reinicio'
+    displayName: 'FTPS + cron + verificación'
     environment: 'production'
     strategy:
       runOnce:
         deploy:
           steps:
-          - task: ExtractFiles@1
-            displayName: 'Extract zip'
-            inputs:
-              archiveFilePatterns: '$(Pipeline.Workspace)/drop/$(Build.BuildId).zip'
-              destinationFolder: '$(Pipeline.Workspace)/drop/extracted'
-              cleanDestinationFolder: true
+          - download: current
+            artifact: release
 
-          - task: FtpUpload@2
-            displayName: 'FTP Upload app/'
-            inputs:
-              credentialsOption: inputs
-              serverUrl: '$(FTP_DOMAIN)'
-              username: '$(FTP_USER)'
-              password: '$(FTP_PASSWORD)'
-              rootDirectory: '$(Pipeline.Workspace)/drop/extracted'
-              remoteDirectory: '$(FTP_APP_PATH)/app'
-              preservePaths: true
-              trustSSL: true
-              clean: false
-              cleanContents: false
-
-          # El selector de Node.js reinicia la app al detectar un tmp/restart.txt nuevo
+          # Sube como .part y renombra al terminar: deploy.sh nunca ve un zip a medias.
+          # TLS verificado (sin --insecure): FTP_HOST debe coincidir con el certificado.
           - bash: |
-              host="${FTP_DOMAIN#*://}"
-              date -u +%FT%TZ > restart.txt
-              curl --ssl-reqd --insecure --fail --ftp-create-dirs \
+              set -euo pipefail
+              ruta="${FTP_APP_PATH#/}"; ruta="${ruta%/}"
+              destino="ftp://$FTP_HOST/${ruta:+$ruta/}inbox/"
+              curl --ssl-reqd --fail --show-error --silent --ftp-create-dirs \
+                --retry 3 --retry-delay 10 \
                 --user "$FTP_USER:$FTP_PASSWORD" \
-                -T restart.txt \
-                "ftp://$host$FTP_APP_PATH/tmp/restart.txt"
-            displayName: 'Restart app (tmp/restart.txt)'
+                -T "$(Pipeline.Workspace)/release/release.zip" \
+                -Q "-*DELE release.zip" \
+                -Q "-RNFR release.zip.part" \
+                -Q "-RNTO release.zip" \
+                "${destino}release.zip.part"
+              echo "Subido release.zip (deployId $(Build.BuildId)) a ${ruta:+/$ruta}/inbox/"
+            displayName: 'Upload release.zip (FTPS)'
             env:
-              FTP_DOMAIN: $(FTP_DOMAIN)
+              FTP_HOST: $(FTP_HOST)
               FTP_APP_PATH: $(FTP_APP_PATH)
               FTP_USER: $(FTP_USER)
               FTP_PASSWORD: $(FTP_PASSWORD)
 
+          # El cron corre cada minuto; luego el selector reinicia la app en la
+          # primera solicitud (la de esta misma verificación).
           - bash: |
-              if [ -z "$SITE_URL" ]; then
-                echo "SITE_URL sin definir: verificación omitida"
-                exit 0
+              set -uo pipefail
+              if [ -z "${SITE_URL:-}" ]; then
+                echo "##vso[task.logissue type=error]Falta SITE_URL en amigo-secreto-prd."
+                exit 1
               fi
-              # Reintentos: el integrador tarda unos segundos en levantar la app tras el reinicio
-              for i in $(seq 1 12); do
-                code=$(curl -s --max-time 30 -o /dev/null -w '%{http_code}' "https://$SITE_URL/api/salud")
-                echo "Intento $i: HTTP $code"
-                [ "$code" = "200" ] && exit 0
+              esperado="$(Build.BuildId)"
+              for i in $(seq 1 42); do
+                cuerpo="$(curl -s --max-time 20 "https://$SITE_URL/api/salud" || true)"
+                actual="$(printf '%s' "$cuerpo" | grep -o '"deployId":"[^"]*"' | cut -d'"' -f4 || true)"
+                echo "Intento $i: deployId=${actual:-?} (esperado $esperado)"
+                [ "$actual" = "$esperado" ] && exit 0
                 sleep 10
               done
-              curl -v --max-time 30 -o /dev/null "https://$SITE_URL/api/salud" 2>&1 | tail -5 || true
-              echo "##vso[task.logissue type=error]Se esperaba HTTP 200, se obtuvo $code"
+              echo "##vso[task.logissue type=error]La versión $esperado no quedó activa en 7 minutos."
+              ruta="${FTP_APP_PATH#/}"; ruta="${ruta%/}"
+              echo "--- inbox/last-deploy.txt ---"
+              curl --ssl-reqd -s --max-time 30 --user "$FTP_USER:$FTP_PASSWORD" \
+                "ftp://$FTP_HOST/${ruta:+$ruta/}inbox/last-deploy.txt" || echo "(no se pudo leer)"
               exit 1
-            displayName: 'Verify HTTP 200 (/api/salud)'
+            displayName: 'Verify deployId en /api/salud'
             env:
               SITE_URL: $(SITE_URL)
+              FTP_HOST: $(FTP_HOST)
+              FTP_APP_PATH: $(FTP_APP_PATH)
+              FTP_USER: $(FTP_USER)
+              FTP_PASSWORD: $(FTP_PASSWORD)

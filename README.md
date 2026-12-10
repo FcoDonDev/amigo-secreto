@@ -201,9 +201,10 @@ en cada push a `main`:
 1. **Build** (Node 22): `npm ci`, lint, pruebas, `next build` (salida
    `standalone`) y `tsc`. Las variables `NEXT_PUBLIC_*` vienen del grupo de
    variables `build-amigo-secreto`.
-2. **DeployPrd** (único ambiente): sube el standalone por FTP a `app/` dentro de la
-   raíz de la aplicación en cPanel, reinicia la app con `tmp/restart.txt` y
-   verifica `GET /api/salud`.
+2. **Deploy** (único ambiente): sube `inbox/release.zip` por FTPS; un cron del
+   hosting ([`deploy/deploy.sh`](deploy/deploy.sh)) lo valida, lo instala en
+   `app/` conservando las versiones anteriores y reinicia la app. El pipeline
+   espera hasta que `GET /api/salud` devuelva el `deployId` de la build.
 
 En cPanel → Setup Node.js App la app usa Node 22, archivo de inicio
 **`app/inicio.js`** y las variables de ejecución (SMTP, reCAPTCHA). El

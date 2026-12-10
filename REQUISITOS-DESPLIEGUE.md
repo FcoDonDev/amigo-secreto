@@ -27,7 +27,7 @@ Estado: `[ ]` pendiente · `[x]` hecho · `[~]` en curso o por validar.
 | Aviso de uso y privacidad | **Botón en el footer** que abre un **modal** |
 | Node.js | **22.x**: 22.23.4 en el hosting y `22.x` en el pipeline (Next 16.4 exige ≥ 20.9) |
 | Servidor web | **LiteSpeed** emulando mod_passenger (no hay Passenger real; sin log de Passenger) |
-| Despliegue | **Pipeline de Azure DevOps** (`azure-pipelines.yml`): build en el agente y subida por FTP directa a `app/` |
+| Despliegue | **Pipeline de Azure DevOps** (`azure-pipelines.yml`) con flujo **zip + cron**: el pipeline deja `inbox/release.zip` por FTPS y un cron del hosting (`deploy/deploy.sh`) lo instala |
 | Ambientes | **Solo producción** (sin DEV) |
 | `.htaccess` | **No se sube**: se conserva el que genera cPanel. Sin modo mantenimiento en el pipeline |
 | Tono del aviso | El recomendado (versión 2), con fecha de última actualización |
@@ -281,28 +281,41 @@ participantes, token enviado).
 - [x] **BLD-2** Compilar **fuera del hosting**, en el agente de Azure DevOps con
   Node `22.x`. El plan compartido limita la RAM (LVE) y `next build` podría
   quedarse sin memoria en el servidor.
-- [x] **BLD-3** Etapa **Build**: `npm ci`, lint, pruebas, `next build`,
-  `tsc`; copia `.next/static` (y `public/` si existe) y `deploy/inicio.js`
-  al standalone, quita `sharp`/`@img` y cualquier `.env*`, y publica el zip
-  en el artifact `drop`. Falla si falta `NEXT_PUBLIC_RECAPTCHA_SITE_KEY`.
-- [x] **BLD-4** Etapa **DeployPrd** (único ambiente): `FtpUpload@2` del standalone a
-  `$(FTP_APP_PATH)/app` (sin limpiar), `curl` de `tmp/restart.txt` para que el
-  selector reinicie y verificación de `GET /api/salud` = 200 con reintentos.
-  El despliegue manual del 10-12-2026 validó en producción la extracción en
-  `app/`, el reinicio y el arranque con `inicio.js`; falta que corra el
-  pipeline completo.
+- [x] **BLD-3** Etapa **Build** (`set -euo pipefail`): `npm ci`, lint, `tsc`,
+  pruebas y `next build`; copia `.next/static` (y `public/` si existe) y
+  `deploy/inicio.js` al standalone, escribe `DEPLOY_ID`, quita `sharp`/`@img`
+  y cualquier `.env*`, falla si hay symlinks y publica `release.zip` en el
+  artifact `release`. Falla si falta `NEXT_PUBLIC_RECAPTCHA_SITE_KEY`.
+- [x] **BLD-4** Etapa **Deploy** (único ambiente, `lockBehavior: sequential`):
+  `curl` por FTPS con TLS verificado sube `inbox/release.zip.part` y lo
+  renombra a `release.zip` (RNFR/RNTO). El cron ejecuta `deploy.sh` (ver
+  BLD-8) y el pipeline consulta `https://$SITE_URL/api/salud` hasta 7 minutos
+  hasta que `deployId == Build.BuildId`; si no llega, muestra
+  `inbox/last-deploy.txt` y falla. Secuencia FTP probada en local; falta la
+  primera ejecución real.
 - [ ] **BLD-5** Crear en Azure DevOps los grupos de variables:
   - `build-amigo-secreto`: `NEXT_PUBLIC_RECAPTCHA_SITE_KEY` y opcionales `NEXT_PUBLIC_MAX_PARTICIPANTES`, `NEXT_PUBLIC_REPO_URL`,
     `NEXT_PUBLIC_RESPONSABLE`, `NEXT_PUBLIC_CONTACTO_CORREO`.
-  - `ftp-hosting-prd`: `FTP_DOMAIN` (con `ftp://` o
-    `ftps://`), `FTP_USER`, `FTP_PASSWORD` (secreto). Puede ser el mismo del blog.
-  - `amigo-secreto-prd`: `FTP_APP_PATH` (ruta vista desde el FTP; valor real:
-    `public_html/<subdominio>.<dominio>`) y `SITE_URL` (sin `https://`).
-- [ ] **BLD-6** Crear el environment `production` (con aprobación manual, si
-  se desea).
-- [ ] **BLD-7** La cuenta FTP debe ver la raíz de la aplicación (en este
-  hosting quedó dentro de `public_html`): usar la cuenta principal de cPanel
-  o una con raíz en el home.
+  - `ftp-hosting-prd`: `FTP_HOST` (hostname **sin esquema** cuyo certificado
+    sea válido: el del servidor del proveedor, `*.<proveedor>`; con
+    `ftp.<dominio>` la verificación TLS falla), `FTP_USER`, `FTP_PASSWORD`
+    (secreto).
+  - `amigo-secreto-prd`: `FTP_APP_PATH` = raíz de la app **vista desde la
+    cuenta FTP** (ver BLD-7) y `SITE_URL` (obligatoria, sin `https://`).
+- [ ] **BLD-6** Crear el environment `production` y agregarle el check
+  **Exclusive lock** (*Pipelines → Environments → production → ⋮ → Approvals
+  and checks → +*). Junto con `lockBehavior: sequential` evita dos despliegues
+  a la vez. Aprobación manual opcional.
+- [ ] **BLD-7** Cuenta FTP: Pure-FTPd **encierra cada cuenta en su
+  directorio** ("/" en el FTP es ese directorio), así que **no acepta rutas
+  absolutas** del servidor (`/home/<usuario>/...`). Recomendado: crear una
+  cuenta FTP dedicada con directorio `apps/<subdominio>.<dominio>` y usar
+  `FTP_APP_PATH=/`. Alternativa: la cuenta principal de cPanel (raíz = home)
+  con `FTP_APP_PATH=/apps/<subdominio>.<dominio>`, que expone todo el home.
+- [ ] **BLD-8** Hosting: subir `deploy/deploy.sh` (finales LF, lo asegura
+  `.gitattributes`) a la raíz de la app y crear el cron cada minuto:
+  `/bin/bash <raíz>/deploy.sh >> <raíz>/deploy.log 2>&1`. El script deduce
+  la raíz de su propia ubicación; está cubierto por `deploy/deploy.test.ts`.
 
 > **Por qué la subcarpeta `app/`:** el Node Selector de CloudLinux (el entorno
 > virtual `nodevenv` que muestra cPanel) **reemplaza `node_modules` de la raíz
@@ -310,22 +323,26 @@ participantes, token enviado).
 > del standalone chocaría con eso. Dentro de `app/` no hay conflicto, y el
 > archivo de inicio hace `chdir` a su propia carpeta.
 >
-> **Despliegue directo:** mientras dura la subida (varios minutos, archivo por
-> archivo) la versión anterior sigue corriendo y puede fallar en solicitudes
-> sueltas; se acepta por el bajo tráfico. Con `clean: false` quedan en
-> `app/.next` fragmentos de versiones anteriores: no afectan y se pueden borrar
-> a mano de vez en cuando.
+> **Zip + cron:** la versión activa solo se reemplaza cuando la nueva está
+> completa y validada (`inicio.js`, `.next/BUILD_ID`, `.next/static`,
+> `node_modules/next`); el corte se limita al instante del renombrado y al
+> reinicio. Se conservan 3 versiones anteriores (`releases/prev-*`).
+>
+> **Rollback manual** (Administrador de archivos): renombrar `app/` →
+> `app-mala/` y `releases/prev-<ts>/` → `app/`, y volver a guardar
+> `tmp/restart.txt` para que cambie su fecha. Luego revertir el commit en
+> `main` para que el próximo pipeline no reinstale la versión mala.
 
 ## 8. Configuración en cPanel → Setup Node.js App
 
 - [x] **CP-1** Versión de Node.js: **22.23.4**.
 - [x] **CP-2** Modo de aplicación: **Production** (`NODE_ENV=production`).
-- [~] **CP-3** Raíz de la aplicación: quedó **dentro de `public_html`**
-  (`public_html/<subdominio>.<dominio>`, que a la vez es la raíz de
-  documentos del subdominio). Se aceptó así para validar el despliegue: todas
-  las peticiones pasan por el integrador de Node y los `.env*` nunca se
-  suben. Lo ideal sigue siendo una raíz fuera de `public_html`; decidir con
-  calma.
+- [x] **CP-3** Raíz de la aplicación: **`apps/<subdominio>.<dominio>`, fuera
+  de `public_html`**. Dentro de `public_html` LiteSpeed servía como estáticos
+  todos los archivos existentes (`/app/inicio.js`,
+  `/app/.next/required-server-files.json`, `node_modules`...); tras moverla
+  responden 404 (verificado el 10-12-2026). Con zip + cron también quedarían
+  públicos `inbox/release.zip`, `releases/` y `deploy.log`.
 - [x] **CP-4** URL de la aplicación: `<subdominio>.<dominio>`.
 - [x] **CP-5** Archivo de inicio: **`app/inicio.js`** (ruta relativa a la raíz
   de la aplicación). El `server.js` del standalone (startServer de Next) **no
@@ -401,6 +418,12 @@ archivos). Lo aprendido del hosting:
   `deploy/inicio.js` (probado en local con puerto TCP y socket unix antes
   de subirlo). Sin `startServer` de por medio, la configuración se lee de
   `.next/required-server-files.json` (el standalone no trae las fuentes).
+- **Raíz de documentos = estáticos:** todo archivo que exista bajo la raíz
+  de documentos se sirve tal cual, aunque la ruta pertenezca a la app Node;
+  por eso la raíz de la app va fuera de `public_html` (CP-3).
+- **FTPS:** Pure-FTPd con `AUTH TLS`; el certificado es `*.<proveedor>`, así
+  que `FTP_HOST` debe ser el hostname del servidor (BLD-5). Cada cuenta FTP
+  queda encerrada en su directorio (BLD-7).
 - **Sin SSH ni Terminal** en el plan: los *Trabajos de cron* ejecutan
   `jailshell` y sirven como consola de diagnóstico (arrancar la app a mano,
   `find`, `ps`). Crear, ejecutar y borrar.

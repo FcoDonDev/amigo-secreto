@@ -1,0 +1,2 @@
+# deploy.sh se ejecuta con bash en el hosting: siempre con finales LF.
+*.sh text eol=lf

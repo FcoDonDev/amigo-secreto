@@ -67,6 +67,9 @@ stages:
         fi
         npm ci
         npm run lint
+        # LayoutProps y los tipos de rutas se generan en .next/types: en un
+        # checkout limpio no existen hasta el build, así que se generan antes de tsc.
+        npx next typegen
         npx tsc --noEmit
         npm run test
         npm run build

@@ -1,5 +1,5 @@
 # amigo-secreto — Azure DevOps Pipeline
-# Build Next.js standalone (npm) + deploy FTP (cPanel → Setup Node.js App / Passenger)
+# Build Next.js standalone (npm) + deploy FTP (cPanel → Setup Node.js App / LiteSpeed)
 #
 # Variable groups
 #   - build-amigo-secreto     : variables NEXT_PUBLIC_* (se incrustan al compilar)
@@ -13,10 +13,17 @@
 # se definen en cPanel → Setup Node.js App → Environment variables.
 #
 # Estructura en el hosting (raíz de la aplicación = FTP_APP_PATH):
-#   app/              ← salida standalone de Next (archivo de inicio en cPanel: app/server.js)
-#   tmp/restart.txt   ← al subirlo, Passenger reinicia la app en la próxima solicitud
+#   app/              ← salida standalone de Next + inicio.js (archivo de inicio en cPanel: app/inicio.js)
+#   tmp/restart.txt   ← al subirlo, el selector reinicia la app en la próxima solicitud
 # La app va en app/ porque el Node Selector de CloudLinux reemplaza node_modules de la
 # raíz por un symlink a su entorno virtual, y el standalone trae su propio node_modules.
+#
+# Archivo de inicio: el hosting corre LiteSpeed, que EMULA mod_passenger (no hay
+# Passenger real: ignora PassengerAppLogFile y su página de error es la de Phusion).
+# Su integrador de Node no arranca el server.js del standalone (startServer de Next),
+# pero sí deploy/inicio.js, que crea el servidor http igual que la app demo de cPanel
+# y lee la configuración de .next/required-server-files.json. Verificado en producción
+# (10-12-2026); cubierto por deploy/inicio.test.ts.
 #
 # El .htaccess que genera cPanel no se toca. HTTPS se fuerza desde cPanel → Dominios.
 
@@ -58,10 +65,12 @@ stages:
 
     # El standalone no incluye los estáticos. sharp solo lo usa el optimizador de
     # imágenes (desactivado en next.config.ts): se quita para subir menos archivos.
+    # inicio.js es el archivo de inicio en cPanel (ver cabecera): se copia al standalone.
     - bash: |
         set -e
         cp -r .next/static .next/standalone/.next/static
         if [ -d public ]; then cp -r public .next/standalone/public; fi
+        cp deploy/inicio.js .next/standalone/inicio.js
         rm -rf .next/standalone/node_modules/sharp .next/standalone/node_modules/@img
         find .next/standalone -maxdepth 1 -name '.env*' -delete
         echo "Archivos a subir: $(find .next/standalone -type f | wc -l)"
@@ -122,7 +131,7 @@ stages:
               clean: false
               cleanContents: false
 
-          # Passenger reinicia la app al detectar un tmp/restart.txt nuevo
+          # El selector de Node.js reinicia la app al detectar un tmp/restart.txt nuevo
           - bash: |
               host="${FTP_DOMAIN#*://}"
               date -u +%FT%TZ > restart.txt
@@ -142,7 +151,7 @@ stages:
                 echo "SITE_URL sin definir: verificación omitida"
                 exit 0
               fi
-              # Reintentos: Passenger tarda unos segundos en levantar la app tras el reinicio
+              # Reintentos: el integrador tarda unos segundos en levantar la app tras el reinicio
               for i in $(seq 1 12); do
                 code=$(curl -s --max-time 30 -o /dev/null -w '%{http_code}' "https://$SITE_URL/api/salud")
                 echo "Intento $i: HTTP $code"

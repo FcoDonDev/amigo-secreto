@@ -1,7 +1,8 @@
 # Requisitos para el despliegue — Amigo Secreto
 
 Lista de verificación para publicar la app en un hosting con **cPanel →
-"Setup Node.js App"** (CloudLinux Node Selector + Phusion Passenger).
+"Setup Node.js App"** (CloudLinux Node Selector sobre **LiteSpeed**, que
+emula mod_passenger).
 Cada requisito tiene un identificador para referenciarlo en commits y PRs.
 
 Estado: `[ ]` pendiente · `[x]` hecho · `[~]` en curso o por validar.
@@ -25,6 +26,7 @@ Estado: `[ ]` pendiente · `[x]` hecho · `[~]` en curso o por validar.
 | SMTP | El servidor de correo del **mismo hosting** cPanel |
 | Aviso de uso y privacidad | **Botón en el footer** que abre un **modal** |
 | Node.js | **22.x**: 22.23.4 en el hosting y `22.x` en el pipeline (Next 16.4 exige ≥ 20.9) |
+| Servidor web | **LiteSpeed** emulando mod_passenger (no hay Passenger real; sin log de Passenger) |
 | Despliegue | **Pipeline de Azure DevOps** (`azure-pipelines.yml`): build en el agente y subida por FTP directa a `app/` |
 | Ambientes | **Solo producción** (sin DEV) |
 | `.htaccess` | **No se sube**: se conserva el que genera cPanel. Sin modo mantenimiento en el pipeline |
@@ -280,32 +282,33 @@ participantes, token enviado).
   Node `22.x`. El plan compartido limita la RAM (LVE) y `next build` podría
   quedarse sin memoria en el servidor.
 - [x] **BLD-3** Etapa **Build**: `npm ci`, lint, pruebas, `next build`,
-  `tsc`; copia `.next/static` (y `public/` si existe) al standalone, quita
-  `sharp`/`@img` y cualquier `.env*`, y publica el zip en el artifact `drop`.
-  Falla si falta `NEXT_PUBLIC_RECAPTCHA_SITE_KEY`.
+  `tsc`; copia `.next/static` (y `public/` si existe) y `deploy/inicio.js`
+  al standalone, quita `sharp`/`@img` y cualquier `.env*`, y publica el zip
+  en el artifact `drop`. Falla si falta `NEXT_PUBLIC_RECAPTCHA_SITE_KEY`.
 - [x] **BLD-4** Etapa **DeployPrd** (único ambiente): `FtpUpload@2` del standalone a
-  `$(FTP_APP_PATH)/app` (sin limpiar), `curl` de `tmp/restart.txt` para que
-  Passenger reinicie y verificación de `GET /api/salud` = 200 con reintentos.
-  Reproducido en local (build limpio con `npm ci`, ~1200 archivos, arranque con
-  `node app/server.js` desde la raíz).
+  `$(FTP_APP_PATH)/app` (sin limpiar), `curl` de `tmp/restart.txt` para que el
+  selector reinicie y verificación de `GET /api/salud` = 200 con reintentos.
+  El despliegue manual del 10-12-2026 validó en producción la extracción en
+  `app/`, el reinicio y el arranque con `inicio.js`; falta que corra el
+  pipeline completo.
 - [ ] **BLD-5** Crear en Azure DevOps los grupos de variables:
   - `build-amigo-secreto`: `NEXT_PUBLIC_RECAPTCHA_SITE_KEY` y opcionales `NEXT_PUBLIC_MAX_PARTICIPANTES`, `NEXT_PUBLIC_REPO_URL`,
     `NEXT_PUBLIC_RESPONSABLE`, `NEXT_PUBLIC_CONTACTO_CORREO`.
   - `ftp-hosting-prd`: `FTP_DOMAIN` (con `ftp://` o
     `ftps://`), `FTP_USER`, `FTP_PASSWORD` (secreto). Puede ser el mismo del blog.
-  - `amigo-secreto-prd`: `FTP_APP_PATH` (p. ej.
-    `/apps/amigo-secreto`, ruta vista desde el FTP) y `SITE_URL` (opcional,
-    sin `https://`).
+  - `amigo-secreto-prd`: `FTP_APP_PATH` (ruta vista desde el FTP; valor real:
+    `public_html/<subdominio>.<dominio>`) y `SITE_URL` (sin `https://`).
 - [ ] **BLD-6** Crear el environment `production` (con aprobación manual, si
   se desea).
-- [ ] **BLD-7** La cuenta FTP debe ver la raíz de la aplicación (fuera de
-  `public_html`): usar la cuenta principal de cPanel o una con raíz en el home.
+- [ ] **BLD-7** La cuenta FTP debe ver la raíz de la aplicación (en este
+  hosting quedó dentro de `public_html`): usar la cuenta principal de cPanel
+  o una con raíz en el home.
 
 > **Por qué la subcarpeta `app/`:** el Node Selector de CloudLinux (el entorno
 > virtual `nodevenv` que muestra cPanel) **reemplaza `node_modules` de la raíz
 > de la aplicación por un symlink** a su entorno virtual. El `node_modules` real
 > del standalone chocaría con eso. Dentro de `app/` no hay conflicto, y el
-> `server.js` de Next hace `chdir` a su propia carpeta.
+> archivo de inicio hace `chdir` a su propia carpeta.
 >
 > **Despliegue directo:** mientras dura la subida (varios minutos, archivo por
 > archivo) la versión anterior sigue corriendo y puede fallar en solicitudes
@@ -315,34 +318,47 @@ participantes, token enviado).
 
 ## 8. Configuración en cPanel → Setup Node.js App
 
-- [ ] **CP-1** Versión de Node.js: **22.23.4**.
-- [ ] **CP-2** Modo de aplicación: **Production** (`NODE_ENV=production`).
-- [ ] **CP-3** Raíz de la aplicación: **fuera de `public_html`**, p. ej.
-  `apps/amigo-secreto`. Si queda dentro de `public_html`, Apache podría servir
-  directamente archivos como `.env`, el código o `node_modules` a través del
-  dominio principal.
-- [ ] **CP-4** URL de la aplicación: `<subdominio>.<dominio>`.
-- [ ] **CP-5** Archivo de inicio: **`app/server.js`** (ruta relativa a la raíz de
-  la aplicación). Validar que cPanel la acepte en el primer despliegue.
-- [ ] **CP-6** Archivo de log de Passenger: fuera de `public_html`, p. ej.
-  `logs/amigo-secreto-passenger.log`. Ver AVI-4 sobre no registrar datos
-  personales.
-- [ ] **CP-7** Variables de entorno de ejecución (sección *Environment
-  variables*). Sin `PORT` (ENV-3).
-- [ ] **CP-8** No ejecutar "Ejecutar NPM Install": el standalone trae sus
+- [x] **CP-1** Versión de Node.js: **22.23.4**.
+- [x] **CP-2** Modo de aplicación: **Production** (`NODE_ENV=production`).
+- [~] **CP-3** Raíz de la aplicación: quedó **dentro de `public_html`**
+  (`public_html/<subdominio>.<dominio>`, que a la vez es la raíz de
+  documentos del subdominio). Se aceptó así para validar el despliegue: todas
+  las peticiones pasan por el integrador de Node y los `.env*` nunca se
+  suben. Lo ideal sigue siendo una raíz fuera de `public_html`; decidir con
+  calma.
+- [x] **CP-4** URL de la aplicación: `<subdominio>.<dominio>`.
+- [x] **CP-5** Archivo de inicio: **`app/inicio.js`** (ruta relativa a la raíz
+  de la aplicación). El `server.js` del standalone (startServer de Next) **no
+  arranca** con el integrador de LiteSpeed de este hosting: muere con
+  "Web application could not be started". `deploy/inicio.js` usa el patrón de
+  la app demo del selector (`http.createServer` + `listen`) y funciona;
+  verificado en producción el 10-12-2026. **No volver a `app/server.js`.**
+- [~] **CP-6** Log de la app: **no disponible en este hosting**. LiteSpeed
+  ignora `PassengerAppLogFile` (el archivo nunca se crea) y el log de errores
+  de Apache de la cuenta (cPanel → Errores) está vacío. Para diagnosticar
+  usar la app demo o trabajos de cron (ver sección 11). Ver AVI-4 sobre no
+  registrar datos personales.
+- [~] **CP-7** Variables de entorno de ejecución (sección *Environment
+  variables*). Sin `PORT` (ENV-3). Definidas: `SMTP_*`, `RECAPTCHA_SECRET_KEY`,
+  `LIMITE_SORTEOS_POR_IP`, `RECAPTCHA_PUNTAJE_MINIMO`,
+  `VENTANA_LIMITE_MINUTOS`. **Pendiente:** `SMTP_FROM` quedó como
+  `"Amigo Secreto"` sin dirección; corregir a
+  `Amigo Secreto <remitente@<dominio>>` antes de la prueba de humo (si no,
+  el envío falla).
+- [x] **CP-8** No ejecutar "Ejecutar NPM Install": el standalone trae sus
   dependencias en `app/node_modules`.
-- [ ] **CP-9** Crear la app en cPanel **antes** del primer pipeline (raíz,
+- [x] **CP-9** Crear la app en cPanel **antes** del primer pipeline (raíz,
   archivo de inicio y variables). El pipeline solo sube archivos y reinicia.
-- [ ] **CP-10** SSL: AutoSSL activo para `<subdominio>.<dominio>` y redirección
-  a HTTPS desde *Dominios → Forzar redireccionamiento HTTPS* (no se edita el
-  `.htaccess` que genera cPanel).
+- [~] **CP-10** SSL: AutoSSL activo (HTTPS y HSTS verificados el 10-12-2026);
+  falta confirmar la redirección desde HTTP en *Dominios → Forzar
+  redireccionamiento HTTPS* (no se edita el `.htaccess` que genera cPanel).
 - [ ] **CP-11** Mantenimiento (manual, si alguna vez hace falta): *Detener
   aplicación* en cPanel.
 
 ## 9. Prueba de humo en producción
 
-- [ ] **SMK-1** La página carga por HTTPS sin errores en la consola y aparece
-  el badge de reCAPTCHA (o el texto legal si se oculta).
+- [~] **SMK-1** Página por HTTPS y badge de reCAPTCHA verificados el
+  10-12-2026; falta revisar errores en la consola del navegador.
 - [ ] **SMK-2** Un sorteo con 3 correos propios llega a la bandeja de entrada
   (no a spam) con el formato correcto.
 - [ ] **SMK-3** `curl -X POST https://<subdominio>.<dominio>/api/sorteo`
@@ -360,11 +376,39 @@ participantes, token enviado).
 ## 10. Operación
 
 - [ ] **OPS-1** Monitoreo de disponibilidad sobre `/api/salud`.
-- [ ] **OPS-2** Rotación o revisión periódica del log de Passenger.
+- [~] **OPS-2** Sin log de Passenger en este hosting (ver CP-6): no hay nada
+  que rotar ni revisar.
 - [ ] **OPS-3** Actualizar = merge a `main` (el pipeline compila, sube y
   reinicia). Volver atrás = re-ejecutar el pipeline de una build anterior.
 - [ ] **OPS-4** Revisar las dependencias (`npm audit`, parches de Next) antes de
   cada temporada (noviembre).
+
+## 11. Hallazgos del hosting (validación del 10-12-2026)
+
+Despliegue manual desde local (zip extraído con el Administrador de
+archivos). Lo aprendido del hosting:
+
+- **El servidor web es LiteSpeed**, que **emula mod_passenger** (hasta la
+  página de error "powered by Phusion Passenger"). No hay Passenger
+  instalado: verificado desde un cron con `find /opt/alt /usr/local`.
+- `PassengerAppLogFile` **no crea archivo** (LiteSpeed no la soporta) y el
+  *Modo de aplicación* del selector solo cambia `NODE_ENV`: pasar a
+  development no muestra los errores en pantalla.
+- **El integrador de Node de LiteSpeed no arranca el `server.js` del
+  standalone** (startServer de Next): la app muere con
+  "Web application could not be started". El patrón de la app demo
+  (`http.createServer` + `listen`) sí funciona: de ahí nace
+  `deploy/inicio.js` (probado en local con puerto TCP y socket unix antes
+  de subirlo). Sin `startServer` de por medio, la configuración se lee de
+  `.next/required-server-files.json` (el standalone no trae las fuentes).
+- **Sin SSH ni Terminal** en el plan: los *Trabajos de cron* ejecutan
+  `jailshell` y sirven como consola de diagnóstico (arrancar la app a mano,
+  `find`, `ps`). Crear, ejecutar y borrar.
+- El log de errores de Apache de la cuenta (cPanel → Errores) está vacío.
+- El `node` del nodevenv es un *wrapper* que inyecta las variables del
+  selector (`set_env_vars.py`) antes de ejecutar el Node real.
+- La cuenta trae un cron propio de soporte (escribe `cron_test.txt`): no
+  tocarlo.
 
 ---
 
@@ -372,7 +416,7 @@ participantes, token enviado).
 
 - **reCAPTCHA fuera de producción:** sin `RECAPTCHA_SECRET_KEY` o con
   `RECAPTCHA_DESACTIVADO=true` la verificación se omite. En producción
-  (`NODE_ENV=production`, que `server.js` fuerza) falla cerrado: sin secreto
+  (`NODE_ENV=production`, que `inicio.js` fuerza) falla cerrado: sin secreto
   responde 503 y sin token válido 403.
 - **Límite por IP:** solo cuentan los sorteos que llegan a enviar correos;
   los errores de validación no gastan cupo. Si el proxy no envía
@@ -385,7 +429,9 @@ participantes, token enviado).
   comprimir (en el agente no hay `.env`, pero se mantiene como resguardo).
 - **Paquete:** se probó localmente: `/` 200, `/api/salud` 200, 404, cabeceras
   de seguridad, 415/403/503 en la API sin secreto y 403 con secreto sin token.
-  El envío real por SMTP queda para la prueba de humo (SMK-2).
+  En producción (10-12-2026): `/`, `/api/salud`, 404, CSS y cabeceras en
+  verde, arrancando con `inicio.js`. El envío real por SMTP queda para la
+  prueba de humo (SMK-2).
 - **Solo npm:** `node_modules` instalado con pnpm usa symlinks (`.pnpm`) que
   el FTP no puede subir. El pipeline usa `npm ci` sobre `package-lock.json`.
 

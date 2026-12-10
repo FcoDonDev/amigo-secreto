@@ -5,7 +5,8 @@ import { defineConfig } from "vitest/config";
 /**
  * Configuración de pruebas unitarias (Vitest).
  *
- * - Proyectos "nodo": librerías y la ruta API (entorno Node).
+ * - Proyectos "nodo": librerías, la ruta API y el lanzador de despliegue
+ *   (entorno Node).
  * - Proyecto "ui": componentes React (entorno jsdom + @testing-library).
  * - El alias `@/` replica el `paths` de tsconfig.json.
  */
@@ -23,7 +24,7 @@ export default defineConfig({
         test: {
           name: "nodo",
           environment: "node",
-          include: ["src/**/*.test.ts"],
+          include: ["src/**/*.test.ts", "deploy/**/*.test.ts"],
         },
       },
       {

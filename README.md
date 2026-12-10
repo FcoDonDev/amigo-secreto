@@ -202,13 +202,17 @@ en cada push a `main`:
    `standalone`) y `tsc`. Las variables `NEXT_PUBLIC_*` vienen del grupo de
    variables `build-amigo-secreto`.
 2. **DeployPrd** (único ambiente): sube el standalone por FTP a `app/` dentro de la
-   raíz de la aplicación en cPanel, reinicia Passenger con `tmp/restart.txt` y
+   raíz de la aplicación en cPanel, reinicia la app con `tmp/restart.txt` y
    verifica `GET /api/salud`.
 
 En cPanel → Setup Node.js App la app usa Node 22, archivo de inicio
-`app/server.js`, raíz fuera de `public_html` y las variables de ejecución
-(SMTP, reCAPTCHA). El `.htaccess` que genera cPanel no se modifica. La lista
-completa está en [`REQUISITOS-DESPLIEGUE.md`](REQUISITOS-DESPLIEGUE.md).
+**`app/inicio.js`** y las variables de ejecución (SMTP, reCAPTCHA). El
+lanzador vive en [`deploy/inicio.js`](deploy/inicio.js): el hosting corre
+LiteSpeed (emula mod_passenger) y su integrador de Node no arranca el
+`server.js` del standalone, pero sí el patrón de la app demo
+(`http.createServer` + `listen`). El `.htaccess` que genera cPanel no se
+modifica. La lista completa está en
+[`REQUISITOS-DESPLIEGUE.md`](REQUISITOS-DESPLIEGUE.md).
 
 ## Notas
 

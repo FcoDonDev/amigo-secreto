@@ -128,6 +128,20 @@ stages:
           # TLS verificado (sin --insecure): FTP_HOST debe coincidir con el certificado.
           - bash: |
               set -euo pipefail
+              # Normaliza y valida las variables (sin mostrar secretos): una variable
+              # inexistente en el grupo llega como el texto literal "$(NOMBRE)".
+              limpiar() { printf '%s' "$1" | tr -d '[:space:]'; }
+              FTP_HOST="$(limpiar "$FTP_HOST")"; FTP_HOST="${FTP_HOST#*://}"; FTP_HOST="${FTP_HOST%%/*}"
+              FTP_USER="$(limpiar "$FTP_USER")"
+              FTP_APP_PATH="$(limpiar "$FTP_APP_PATH")"
+              for v in FTP_HOST FTP_USER FTP_PASSWORD FTP_APP_PATH; do
+                valor="${!v}"
+                if [ -z "$valor" ] && [ "$v" != FTP_APP_PATH ] || [[ "$valor" == *'$('* ]]; then
+                  echo "##vso[task.logissue type=error]$v no está definida en amigo_secreto_ftp-hosting-prd / amigo-secreto-prd (o el nombre no coincide)."
+                  exit 1
+                fi
+              done
+              echo "FTP_HOST=$FTP_HOST  FTP_APP_PATH=${FTP_APP_PATH:-/}  (usuario de ${#FTP_USER} caracteres)"
               ruta="${FTP_APP_PATH#/}"; ruta="${ruta%/}"
               destino="ftp://$FTP_HOST/${ruta:+$ruta/}inbox/"
               curl --ssl-reqd --fail --show-error --silent --ftp-create-dirs \
@@ -150,10 +164,14 @@ stages:
           # primera solicitud (la de esta misma verificación).
           - bash: |
               set -uo pipefail
-              if [ -z "${SITE_URL:-}" ]; then
-                echo "##vso[task.logissue type=error]Falta SITE_URL en amigo-secreto-prd."
+              SITE_URL="$(printf '%s' "${SITE_URL:-}" | tr -d '[:space:]')"
+              SITE_URL="${SITE_URL#*://}"; SITE_URL="${SITE_URL%%/*}"
+              if [ -z "$SITE_URL" ] || [[ "$SITE_URL" == *'$('* ]]; then
+                echo "##vso[task.logissue type=error]Falta SITE_URL en amigo-secreto-prd (o el nombre no coincide)."
                 exit 1
               fi
+              FTP_HOST="$(printf '%s' "$FTP_HOST" | tr -d '[:space:]')"; FTP_HOST="${FTP_HOST#*://}"; FTP_HOST="${FTP_HOST%%/*}"
+              FTP_APP_PATH="$(printf '%s' "$FTP_APP_PATH" | tr -d '[:space:]')"
               esperado="$(Build.BuildId)"
               for i in $(seq 1 42); do
                 cuerpo="$(curl -s --max-time 20 "https://$SITE_URL/api/salud" || true)"

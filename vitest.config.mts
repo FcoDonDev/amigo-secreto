@@ -8,6 +8,8 @@ import { defineConfig } from "vitest/config";
  * - Proyectos "nodo": librerías, la ruta API y el lanzador de despliegue
  *   (entorno Node).
  * - Proyecto "ui": componentes React (entorno jsdom + @testing-library).
+ * - vitest.entorno.ts quita las NEXT_PUBLIC_* del entorno (en CI vienen
+ *   definidas) para que las pruebas no dependan de dónde se ejecutan.
  * - El alias `@/` replica el `paths` de tsconfig.json.
  */
 export default defineConfig({
@@ -25,6 +27,7 @@ export default defineConfig({
           name: "nodo",
           environment: "node",
           include: ["src/**/*.test.ts", "deploy/**/*.test.ts"],
+          setupFiles: ["./vitest.entorno.ts"],
         },
       },
       {
@@ -32,7 +35,7 @@ export default defineConfig({
           name: "ui",
           environment: "jsdom",
           include: ["src/**/*.test.tsx"],
-          setupFiles: ["./vitest.setup.ts"],
+          setupFiles: ["./vitest.entorno.ts", "./vitest.setup.ts"],
         },
       },
     ],

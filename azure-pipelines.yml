@@ -8,7 +8,7 @@
 #                           NEXT_PUBLIC_RECAPTCHA_SITE_KEY (obligatoria)
 #                           NEXT_PUBLIC_MAX_PARTICIPANTES, NEXT_PUBLIC_REPO_URL,
 #                           NEXT_PUBLIC_RESPONSABLE, NEXT_PUBLIC_CONTACTO_CORREO (opcionales)
-#   - ftp-hosting-prd     : FTP_HOST (hostname sin esquema, con certificado TLS válido),
+#   - amigo_secreto_ftp-hosting-prd : cuenta FTP dedicada (raíz = raíz de la app); FTP_HOST (hostname sin esquema, con certificado TLS válido),
 #                           FTP_USER, FTP_PASSWORD (secreto)
 #   - amigo-secreto-prd   : FTP_APP_PATH (raíz de la app VISTA DESDE LA CUENTA FTP; "/"
 #                           si la cuenta FTP tiene esa carpeta como raíz),
@@ -108,7 +108,7 @@ stages:
   dependsOn: Build
   condition: succeeded()
   variables:
-  - group: ftp-hosting-prd
+  - group: amigo_secreto_ftp-hosting-prd
   - group: amigo-secreto-prd
   jobs:
   - deployment: Deploy

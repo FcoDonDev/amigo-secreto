@@ -296,7 +296,8 @@ participantes, token enviado).
 - [ ] **BLD-5** Crear en Azure DevOps los grupos de variables:
   - `build-amigo-secreto`: `NEXT_PUBLIC_RECAPTCHA_SITE_KEY` y opcionales `NEXT_PUBLIC_MAX_PARTICIPANTES`, `NEXT_PUBLIC_REPO_URL`,
     `NEXT_PUBLIC_RESPONSABLE`, `NEXT_PUBLIC_CONTACTO_CORREO`.
-  - `ftp-hosting-prd`: `FTP_HOST` (hostname **sin esquema** cuyo certificado
+  - `amigo_secreto_ftp-hosting-prd` (cuenta FTP dedicada, con raíz en la
+    carpeta de la app): `FTP_HOST` (hostname **sin esquema** cuyo certificado
     sea válido: el del servidor del proveedor, `*.<proveedor>`; con
     `ftp.<dominio>` la verificación TLS falla), `FTP_USER`, `FTP_PASSWORD`
     (secreto).

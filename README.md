@@ -201,7 +201,7 @@ en cada push a `main`:
 1. **Build** (Node 22): `npm ci`, lint, pruebas, `next build` (salida
    `standalone`) y `tsc`. Las variables `NEXT_PUBLIC_*` vienen del grupo de
    variables `build-amigo-secreto`.
-2. **DeployDev → DeployPrd**: sube el standalone por FTP a `app/` dentro de la
+2. **DeployPrd** (único ambiente): sube el standalone por FTP a `app/` dentro de la
    raíz de la aplicación en cPanel, reinicia Passenger con `tmp/restart.txt` y
    verifica `GET /api/salud`.
 

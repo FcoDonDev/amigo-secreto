@@ -26,6 +26,7 @@ Estado: `[ ]` pendiente · `[x]` hecho · `[~]` en curso o por validar.
 | Aviso de uso y privacidad | **Botón en el footer** que abre un **modal** |
 | Node.js | **22.x**: 22.23.4 en el hosting y `22.x` en el pipeline (Next 16.4 exige ≥ 20.9) |
 | Despliegue | **Pipeline de Azure DevOps** (`azure-pipelines.yml`): build en el agente y subida por FTP directa a `app/` |
+| Ambientes | **Solo producción** (sin DEV) |
 | `.htaccess` | **No se sube**: se conserva el que genera cPanel. Sin modo mantenimiento en el pipeline |
 | Tono del aviso | El recomendado (versión 2), con fecha de última actualización |
 | Versión de Next | **16.4.6** (la 16.4.3 tenía avisos de seguridad; `npm audit` queda en 0) |
@@ -282,23 +283,21 @@ participantes, token enviado).
   `tsc`; copia `.next/static` (y `public/` si existe) al standalone, quita
   `sharp`/`@img` y cualquier `.env*`, y publica el zip en el artifact `drop`.
   Falla si falta `NEXT_PUBLIC_RECAPTCHA_SITE_KEY`.
-- [x] **BLD-4** Etapas **DeployDev → DeployPrd**: `FtpUpload@2` del standalone a
+- [x] **BLD-4** Etapa **DeployPrd** (único ambiente): `FtpUpload@2` del standalone a
   `$(FTP_APP_PATH)/app` (sin limpiar), `curl` de `tmp/restart.txt` para que
   Passenger reinicie y verificación de `GET /api/salud` = 200 con reintentos.
   Reproducido en local (build limpio con `npm ci`, ~1200 archivos, arranque con
   `node app/server.js` desde la raíz).
 - [ ] **BLD-5** Crear en Azure DevOps los grupos de variables:
-  - `build-amigo-secreto`: `NEXT_PUBLIC_RECAPTCHA_SITE_KEY` (la clave debe
-    tener registrados los dominios de DEV y PRD, porque se compila una sola
-    vez), y opcionales `NEXT_PUBLIC_MAX_PARTICIPANTES`, `NEXT_PUBLIC_REPO_URL`,
+  - `build-amigo-secreto`: `NEXT_PUBLIC_RECAPTCHA_SITE_KEY` y opcionales `NEXT_PUBLIC_MAX_PARTICIPANTES`, `NEXT_PUBLIC_REPO_URL`,
     `NEXT_PUBLIC_RESPONSABLE`, `NEXT_PUBLIC_CONTACTO_CORREO`.
-  - `ftp-hosting-dev` / `ftp-hosting-prd`: `FTP_DOMAIN` (con `ftp://` o
+  - `ftp-hosting-prd`: `FTP_DOMAIN` (con `ftp://` o
     `ftps://`), `FTP_USER`, `FTP_PASSWORD` (secreto). Puede ser el mismo del blog.
-  - `amigo-secreto-dev` / `amigo-secreto-prd`: `FTP_APP_PATH` (p. ej.
+  - `amigo-secreto-prd`: `FTP_APP_PATH` (p. ej.
     `/apps/amigo-secreto`, ruta vista desde el FTP) y `SITE_URL` (opcional,
     sin `https://`).
-- [ ] **BLD-6** Crear los environments `development` y `production` (con
-  aprobación manual en `production`, si se desea).
+- [ ] **BLD-6** Crear el environment `production` (con aprobación manual, si
+  se desea).
 - [ ] **BLD-7** La cuenta FTP debe ver la raíz de la aplicación (fuera de
   `public_html`): usar la cuenta principal de cPanel o una con raíz en el home.
 

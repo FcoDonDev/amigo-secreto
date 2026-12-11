@@ -29,6 +29,7 @@ import {
   RECAPTCHA_SITE_KEY,
 } from "@/lib/configuracion";
 import { cargarRecaptcha, obtenerTokenRecaptcha } from "@/lib/recaptchaCliente";
+import { registrarEvento } from "@/lib/analitica";
 
 type EstadoMensaje =
   | { tipo: "exito"; texto: string }
@@ -216,6 +217,7 @@ export default function SorteoApp() {
       return;
     }
 
+    let respuestaRecibida = false;
     try {
       const respuesta = await fetch("/api/sorteo", {
         method: "POST",
@@ -226,6 +228,21 @@ export default function SorteoApp() {
           ...(recaptchaToken ? { recaptchaToken } : {}),
         }),
       });
+      respuestaRecibida = true;
+      // Analítica anónima: solo cifras y opciones enumeradas, nunca nombres,
+      // correos, nombre del evento ni montos.
+      if (respuesta.ok) {
+        registrarEvento("amigo-secreto:sorteo_enviado", {
+          participantes: participantes.length,
+          tipo: config.tipo,
+          cantidadAmigos: config.tipo === "multiple" ? config.cantidadAmigos : 1,
+          exclusiones: exclusiones.length > 0,
+        });
+      } else {
+        registrarEvento("amigo-secreto:sorteo_fallido", {
+          estado: respuesta.status,
+        });
+      }
       const cuerpo = await respuesta.json();
 
       if (!respuesta.ok) {
@@ -243,6 +260,9 @@ export default function SorteoApp() {
         setExclusiones([]);
       }
     } catch {
+      if (!respuestaRecibida) {
+        registrarEvento("amigo-secreto:sorteo_fallido", { estado: 0 });
+      }
       setMensaje({
         tipo: "error",
         texto: "No se pudo contactar al servidor. Vuelve a intentarlo.",
@@ -402,7 +422,7 @@ export default function SorteoApp() {
           <div className="mt-3 text-xs text-texto-suave">
             Al sortear, declaras contar con el consentimiento de los
             participantes para usar sus correos.{" "}
-            <AvisoLegal etiqueta="Ver aviso de uso y privacidad" />
+            <AvisoLegal etiqueta="Ver términos de uso" />
           </div>
         </section>
       </div>

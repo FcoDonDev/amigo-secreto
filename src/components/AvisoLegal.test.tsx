@@ -36,18 +36,50 @@ describe("AvisoLegal", () => {
 
     expect(dialogo()).not.toHaveAttribute("open");
     await usuario.click(
-      screen.getByRole("button", { name: "Aviso de uso y privacidad" }),
+      screen.getByRole("button", { name: "Términos de uso" }),
     );
 
     expect(HTMLDialogElement.prototype.showModal).toHaveBeenCalledTimes(1);
     expect(dialogo()).toHaveAttribute("open");
-    expect(dialogo()).toHaveAccessibleName("Aviso de uso y privacidad");
+    expect(dialogo()).toHaveAccessibleName("Términos de uso");
+  });
+
+  it("resume la privacidad y enlaza la política del blog", async () => {
+    const usuario = userEvent.setup();
+    render(<AvisoLegal />);
+    await usuario.click(screen.getByRole("button", { name: "Términos de uso" }));
+
+    const panel = within(dialogo());
+    expect(panel.getByRole("heading", { name: "Privacidad" })).toBeInTheDocument();
+    expect(
+      panel.getByText(/No guardamos los nombres ni los correos/),
+    ).toBeInTheDocument();
+    expect(panel.getByText(/anónimas y sin cookies \(Umami\)/)).toBeInTheDocument();
+    const enlace = panel.getByRole("link", { name: "política de privacidad" });
+    expect(enlace).toHaveAttribute("href", "https://thetastydev.com/es/privacy/");
+    expect(enlace).toHaveAttribute("target", "_blank");
+    expect(enlace).toHaveAttribute("rel", "noopener noreferrer");
+    // Ya no se afirma que no haya analítica.
+    expect(panel.queryByText(/analítica o publicidad/)).not.toBeInTheDocument();
+  });
+
+  it("incluye uso aceptable y responsabilidad de quien organiza", async () => {
+    const usuario = userEvent.setup();
+    render(<AvisoLegal />);
+    await usuario.click(screen.getByRole("button", { name: "Términos de uso" }));
+
+    const panel = within(dialogo());
+    expect(panel.getByRole("heading", { name: "Uso aceptable" })).toBeInTheDocument();
+    expect(
+      panel.getByRole("heading", { name: "Responsabilidad de quien organiza" }),
+    ).toBeInTheDocument();
+    expect(panel.getByText(/declaras tener el consentimiento/)).toBeInTheDocument();
   });
 
   it("muestra responsable, contacto, terceros, garantías y fecha", async () => {
     const usuario = userEvent.setup();
     render(<AvisoLegal />);
-    await usuario.click(screen.getByRole("button", { name: "Aviso de uso y privacidad" }));
+    await usuario.click(screen.getByRole("button", { name: "Términos de uso" }));
 
     const panel = within(dialogo());
     expect(panel.getByText(/Francisco Donoso \(persona natural, Chile\)/)).toBeInTheDocument();
@@ -62,7 +94,7 @@ describe("AvisoLegal", () => {
     expect(panel.getByText(/"tal cual"/)).toBeInTheDocument();
     expect(panel.getByText(/sin\s+soporte/)).toBeInTheDocument();
     expect(
-      panel.getByText("Última actualización: 4 de diciembre de 2026."),
+      panel.getByText("Última actualización: 11 de diciembre de 2026."),
     ).toBeInTheDocument();
     // Sin NEXT_PUBLIC_REPO_URL no se inventa un enlace al repositorio.
     expect(panel.getByText("El código fuente es abierto, bajo licencia MIT.")).toBeInTheDocument();
@@ -71,21 +103,21 @@ describe("AvisoLegal", () => {
   it("se cierra con el botón Entendido y con la X", async () => {
     const usuario = userEvent.setup();
     render(<AvisoLegal />);
-    const abrir = screen.getByRole("button", { name: "Aviso de uso y privacidad" });
+    const abrir = screen.getByRole("button", { name: "Términos de uso" });
 
     await usuario.click(abrir);
     await usuario.click(within(dialogo()).getByRole("button", { name: "Entendido" }));
     expect(dialogo()).not.toHaveAttribute("open");
 
     await usuario.click(abrir);
-    await usuario.click(within(dialogo()).getByRole("button", { name: "Cerrar aviso" }));
+    await usuario.click(within(dialogo()).getByRole("button", { name: "Cerrar términos" }));
     expect(dialogo()).not.toHaveAttribute("open");
   });
 
   it("se cierra con Escape y con un clic en el fondo", async () => {
     const usuario = userEvent.setup();
     render(<AvisoLegal />);
-    const abrir = screen.getByRole("button", { name: "Aviso de uso y privacidad" });
+    const abrir = screen.getByRole("button", { name: "Términos de uso" });
 
     await usuario.click(abrir);
     fireEvent.keyDown(dialogo(), { key: "Escape" });
@@ -99,16 +131,16 @@ describe("AvisoLegal", () => {
   it("un clic dentro del panel no lo cierra", async () => {
     const usuario = userEvent.setup();
     render(<AvisoLegal />);
-    await usuario.click(screen.getByRole("button", { name: "Aviso de uso y privacidad" }));
+    await usuario.click(screen.getByRole("button", { name: "Términos de uso" }));
 
     await usuario.click(within(dialogo()).getByText("Uso aceptable"));
     expect(dialogo()).toHaveAttribute("open");
   });
 
   it("acepta una etiqueta propia para el botón", () => {
-    render(<AvisoLegal etiqueta="Ver aviso de uso y privacidad" />);
+    render(<AvisoLegal etiqueta="Ver términos de uso" />);
     expect(
-      screen.getByRole("button", { name: "Ver aviso de uso y privacidad" }),
+      screen.getByRole("button", { name: "Ver términos de uso" }),
     ).toBeInTheDocument();
   });
 
@@ -120,7 +152,7 @@ describe("AvisoLegal", () => {
     const usuario = userEvent.setup();
     render(<AvisoLegal />);
 
-    await usuario.click(screen.getByRole("button", { name: "Aviso de uso y privacidad" }));
+    await usuario.click(screen.getByRole("button", { name: "Términos de uso" }));
     expect(dialogo()).toHaveAttribute("open");
     await usuario.click(within(dialogo()).getByRole("button", { name: "Entendido" }));
     expect(dialogo()).not.toHaveAttribute("open");

@@ -12,6 +12,10 @@ const recaptcha = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/recaptchaCliente", () => recaptcha);
 
+// Analítica simulada para revisar los eventos enviados.
+const analitica = vi.hoisted(() => ({ registrarEvento: vi.fn() }));
+vi.mock("@/lib/analitica", () => analitica);
+
 /** Agrega un participante completo por el formulario. */
 async function agregarParticipante(
   usuario: ReturnType<typeof userEvent.setup>,
@@ -38,6 +42,7 @@ function responderFetch(cuerpo: unknown, estado: number) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  analitica.registrarEvento.mockReset();
   recaptcha.obtenerTokenRecaptcha.mockReset();
   recaptcha.obtenerTokenRecaptcha.mockResolvedValue(undefined);
 });
@@ -464,7 +469,146 @@ describe("SorteoApp", () => {
     ).toBeInTheDocument();
   });
 
-  it("la línea de consentimiento abre el aviso de uso y privacidad", async () => {
+  describe("analítica", () => {
+    /** Texto serializado de todos los eventos registrados. */
+    function eventosSerializados() {
+      return JSON.stringify(analitica.registrarEvento.mock.calls);
+    }
+
+    function sinDatosPersonales() {
+      const texto = eventosSerializados();
+      for (const dato of ["Ana", "Berto", "Carla", "@ejemplo.com", "Oficina", "10", "20"]) {
+        expect(texto).not.toContain(dato);
+      }
+    }
+
+    it("tras el éxito registra solo cifras y opciones (modo individual)", async () => {
+      responderFetch({ ok: true, enviados: 2 }, 200);
+      const usuario = userEvent.setup();
+      render(<SorteoApp />);
+
+      await agregarParticipante(usuario, "Ana", "ana@ejemplo.com");
+      await agregarParticipante(usuario, "Berto", "berto@ejemplo.com");
+      await usuario.type(
+        screen.getByLabelText("Nombre del evento u organizador (opcional)"),
+        "Oficina",
+      );
+      await usuario.click(screen.getByRole("button", { name: "Realizar sorteo" }));
+
+      await screen.findByText(/Se enviaron 2 correos/);
+      expect(analitica.registrarEvento).toHaveBeenCalledTimes(1);
+      expect(analitica.registrarEvento).toHaveBeenCalledWith(
+        "amigo-secreto:sorteo_enviado",
+        { participantes: 2, tipo: "individual", cantidadAmigos: 1, exclusiones: false },
+      );
+      sinDatosPersonales();
+    });
+
+    it("en modo múltiple con exclusiones y montos no envía montos ni correos", async () => {
+      responderFetch({ ok: true, enviados: 3 }, 200);
+      const usuario = userEvent.setup();
+      render(<SorteoApp />);
+
+      await agregarParticipante(usuario, "Ana", "ana@ejemplo.com");
+      await agregarParticipante(usuario, "Berto", "berto@ejemplo.com");
+      await agregarParticipante(usuario, "Carla", "carla@ejemplo.com");
+      await usuario.click(screen.getByLabelText(/Multiple/, { selector: "input" }));
+      await usuario.type(screen.getByLabelText("Monto mínimo sugerido"), "10");
+      await usuario.type(screen.getByLabelText("Monto máximo sugerido"), "20");
+      // Con K=2 y 3 participantes una exclusión hace imposible el reparto,
+      // pero aquí la API se simula: solo importa el payload del evento.
+      await usuario.selectOptions(
+        screen.getByLabelText("Primer participante del par excluido"),
+        "ana@ejemplo.com",
+      );
+      await usuario.selectOptions(
+        screen.getByLabelText("Segundo participante del par excluido"),
+        "berto@ejemplo.com",
+      );
+      await usuario.click(screen.getByRole("button", { name: "Añadir exclusión" }));
+      await usuario.click(screen.getByRole("button", { name: "Realizar sorteo" }));
+
+      await screen.findByText(/Se enviaron 3 correos/);
+      expect(analitica.registrarEvento).toHaveBeenCalledWith(
+        "amigo-secreto:sorteo_enviado",
+        { participantes: 3, tipo: "multiple", cantidadAmigos: 2, exclusiones: true },
+      );
+      sinDatosPersonales();
+    });
+
+    it("ante un error HTTP registra solo el código de estado", async () => {
+      responderFetch({ error: "El correo ana@ejemplo.com está repetido." }, 400);
+      const usuario = userEvent.setup();
+      render(<SorteoApp />);
+
+      await agregarParticipante(usuario, "Ana", "ana@ejemplo.com");
+      await agregarParticipante(usuario, "Berto", "berto@ejemplo.com");
+      await usuario.click(screen.getByRole("button", { name: "Realizar sorteo" }));
+
+      await screen.findByText("El correo ana@ejemplo.com está repetido.");
+      expect(analitica.registrarEvento).toHaveBeenCalledTimes(1);
+      expect(analitica.registrarEvento).toHaveBeenCalledWith(
+        "amigo-secreto:sorteo_fallido",
+        { estado: 400 },
+      );
+      sinDatosPersonales();
+    });
+
+    it("si la respuesta de error no es JSON registra el fallo una sola vez", async () => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response("<html>", { status: 502 })),
+      );
+      const usuario = userEvent.setup();
+      render(<SorteoApp />);
+
+      await agregarParticipante(usuario, "Ana", "ana@ejemplo.com");
+      await agregarParticipante(usuario, "Berto", "berto@ejemplo.com");
+      await usuario.click(screen.getByRole("button", { name: "Realizar sorteo" }));
+
+      await screen.findByText(/No se pudo contactar al servidor/);
+      expect(analitica.registrarEvento).toHaveBeenCalledTimes(1);
+      expect(analitica.registrarEvento).toHaveBeenCalledWith(
+        "amigo-secreto:sorteo_fallido",
+        { estado: 502 },
+      );
+    });
+
+    it("ante un fallo de red registra el estado 0", async () => {
+      vi.stubGlobal("fetch", vi.fn(async () => {
+        throw new Error("sin red");
+      }));
+      const usuario = userEvent.setup();
+      render(<SorteoApp />);
+
+      await agregarParticipante(usuario, "Ana", "ana@ejemplo.com");
+      await agregarParticipante(usuario, "Berto", "berto@ejemplo.com");
+      await usuario.click(screen.getByRole("button", { name: "Realizar sorteo" }));
+
+      await screen.findByText(/No se pudo contactar al servidor/);
+      expect(analitica.registrarEvento).toHaveBeenCalledTimes(1);
+      expect(analitica.registrarEvento).toHaveBeenCalledWith(
+        "amigo-secreto:sorteo_fallido",
+        { estado: 0 },
+      );
+    });
+
+    it("no registra nada si reCAPTCHA falla antes de llamar a la API", async () => {
+      recaptcha.obtenerTokenRecaptcha.mockRejectedValue(new Error("bloqueado"));
+      responderFetch({ ok: true, enviados: 2 }, 200);
+      const usuario = userEvent.setup();
+      render(<SorteoApp />);
+
+      await agregarParticipante(usuario, "Ana", "ana@ejemplo.com");
+      await agregarParticipante(usuario, "Berto", "berto@ejemplo.com");
+      await usuario.click(screen.getByRole("button", { name: "Realizar sorteo" }));
+
+      await screen.findByText(/No se pudo cargar la verificación anti-bots/);
+      expect(analitica.registrarEvento).not.toHaveBeenCalled();
+    });
+  });
+
+  it("la línea de consentimiento abre los términos de uso", async () => {
     HTMLDialogElement.prototype.showModal = vi.fn(function (
       this: HTMLDialogElement,
     ) {
@@ -477,7 +621,7 @@ describe("SorteoApp", () => {
       screen.getByText(/Al sortear, declaras contar con el consentimiento/),
     ).toBeInTheDocument();
     await usuario.click(
-      screen.getByRole("button", { name: "Ver aviso de uso y privacidad" }),
+      screen.getByRole("button", { name: "Ver términos de uso" }),
     );
     expect(screen.getByRole("dialog", { hidden: true })).toHaveAttribute("open");
     // @ts-expect-error se elimina el doble para volver al estado de jsdom.

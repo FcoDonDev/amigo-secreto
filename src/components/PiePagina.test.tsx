@@ -3,16 +3,25 @@ import { render, screen } from "@testing-library/react";
 import PiePagina from "@/components/PiePagina";
 
 describe("PiePagina", () => {
-  it("muestra la nota de privacidad, el botón del aviso y la versión", () => {
+  it("muestra la nota de privacidad, el botón de los términos y la versión", () => {
     render(<PiePagina version="1.2.3" />);
 
     expect(
-      screen.getByText(/No guardamos los datos de los participantes/),
+      screen.getByText(/No guardamos los nombres ni los correos de los participantes/),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Aviso de uso y privacidad" }),
+      screen.getByRole("button", { name: "Términos de uso" }),
     ).toBeInTheDocument();
     expect(screen.getByText("v1.2.3")).toBeInTheDocument();
+  });
+
+  it("enlaza la política de privacidad del blog en una pestaña nueva", () => {
+    render(<PiePagina version="1.0.0" />);
+
+    const enlace = screen.getByRole("link", { name: "Privacidad" });
+    expect(enlace).toHaveAttribute("href", "https://thetastydev.com/es/privacy/");
+    expect(enlace).toHaveAttribute("target", "_blank");
+    expect(enlace).toHaveAttribute("rel", "noopener noreferrer");
   });
 
   it("sin URL del repositorio no muestra el enlace", () => {

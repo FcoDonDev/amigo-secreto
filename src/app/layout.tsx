@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Script from "next/script";
 import { Fredoka, Nunito_Sans } from "next/font/google";
+import Analitica from "@/components/Analitica";
 import "./globals.css";
 
 // Fuentes auto-alojadas por next/font (sin solicitudes a terceros en runtime).
@@ -50,6 +51,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           dangerouslySetInnerHTML={{ __html: TEMA_INICIAL }}
         />
         {children}
+        <Analitica />
       </body>
     </html>
   );

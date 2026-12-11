@@ -1,5 +1,6 @@
 import type { NextConfig } from "next";
 import { cabecerasSeguridad } from "./src/lib/cabeceras";
+import { ORIGEN_ANALITICA } from "./src/lib/configuracion";
 
 const esDesarrollo = process.env.NODE_ENV !== "production";
 
@@ -27,8 +28,15 @@ const nextConfig: NextConfig = {
       },
     },
   },
+  // La CSP incluye los orígenes de Umami solo si la analítica está activa
+  // (NEXT_PUBLIC_UMAMI_WEBSITE_ID definida al compilar).
   async headers() {
-    return [{ source: "/:path*", headers: cabecerasSeguridad(esDesarrollo) }];
+    return [
+      {
+        source: "/:path*",
+        headers: cabecerasSeguridad(esDesarrollo, ORIGEN_ANALITICA),
+      },
+    ];
   },
 };
 

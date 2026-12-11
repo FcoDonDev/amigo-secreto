@@ -4,6 +4,7 @@ import { useId, useRef } from "react";
 import {
   CONTACTO_CORREO,
   FECHA_AVISO,
+  POLITICA_PRIVACIDAD_URL,
   REPO_URL,
   RESPONSABLE,
 } from "@/lib/configuracion";
@@ -33,7 +34,10 @@ export function formatearFecha(iso: string): string {
 const CLASES_ENLACE =
   "font-medium text-primario underline underline-offset-2 hover:text-primario-hover";
 
-/** Texto del aviso de uso y privacidad (Chile, persona natural). */
+/**
+ * Términos de uso con un resumen de privacidad (Chile, persona natural). La
+ * política de privacidad completa vive en el blog (POLITICA_PRIVACIDAD_URL).
+ */
 export function ContenidoAviso() {
   return (
     <div className="space-y-4 text-sm leading-relaxed text-texto-suave">
@@ -50,53 +54,12 @@ export function ContenidoAviso() {
       </section>
 
       <section>
-        <h3 className="font-semibold text-texto">Qué datos se usan y para qué</h3>
+        <h3 className="font-semibold text-texto">Uso aceptable</h3>
         <p>
-          Solo los nombres y correos que ingresa la persona organizadora, con
-          un único fin: hacer el sorteo y enviar a cada participante su
-          asignación.
+          Está prohibido usar el servicio para enviar spam, publicidad,
+          contenido ofensivo o engañoso, o escribir a personas que no
+          participan en el sorteo. Hay límites de uso automáticos.
         </p>
-      </section>
-
-      <section>
-        <h3 className="font-semibold text-texto">No guardamos tus datos</h3>
-        <p>
-          La información se procesa en memoria durante el sorteo y se descarta
-          al terminar. No hay base de datos, no se guardan copias de los
-          correos enviados ni se usan cookies propias, analítica o publicidad.
-        </p>
-      </section>
-
-      <section>
-        <h3 className="font-semibold text-texto">Terceros que intervienen</h3>
-        <ul className="list-disc space-y-1 pl-5">
-          <li>
-            El servidor de correo del proveedor de hosting, que transporta los
-            mensajes.
-          </li>
-          <li>
-            Google reCAPTCHA, que protege el sitio contra bots y procesa datos
-            técnicos del dispositivo y del navegador según la{" "}
-            <a
-              href="https://policies.google.com/privacy"
-              target="_blank"
-              rel="noopener noreferrer"
-              className={CLASES_ENLACE}
-            >
-              Política de Privacidad
-            </a>{" "}
-            y los{" "}
-            <a
-              href="https://policies.google.com/terms"
-              target="_blank"
-              rel="noopener noreferrer"
-              className={CLASES_ENLACE}
-            >
-              Términos del Servicio
-            </a>{" "}
-            de Google.
-          </li>
-        </ul>
       </section>
 
       <section>
@@ -110,30 +73,12 @@ export function ContenidoAviso() {
       </section>
 
       <section>
-        <h3 className="font-semibold text-texto">Uso aceptable</h3>
-        <p>
-          Está prohibido usar el servicio para enviar spam, publicidad,
-          contenido ofensivo o engañoso, o escribir a personas que no
-          participan en el sorteo. Hay límites de uso automáticos.
-        </p>
-      </section>
-
-      <section>
         <h3 className="font-semibold text-texto">Sin garantías ni soporte</h3>
         <p>
           El servicio se ofrece gratis y &quot;tal cual&quot;, sin garantía de
           disponibilidad, de entrega de correos ni de resultados, y sin
           soporte. Si un envío falla, repite el sorteo: es posible que algunas
           personas reciban más de un correo y vale el más reciente.
-        </p>
-      </section>
-
-      <section>
-        <h3 className="font-semibold text-texto">Tus derechos</h3>
-        <p>
-          Como no se conservan datos, no hay información que consultar,
-          corregir o eliminar después del sorteo. Ante cualquier consulta,
-          escribe al correo de contacto.
         </p>
       </section>
 
@@ -159,6 +104,54 @@ export function ContenidoAviso() {
         </p>
       </section>
 
+      <section>
+        <h3 className="font-semibold text-texto">Privacidad</h3>
+        <ul className="list-disc space-y-1 pl-5">
+          <li>
+            No guardamos los nombres ni los correos: se usan solo para hacer
+            el sorteo y enviar las asignaciones, y se descartan al terminar.
+          </li>
+          <li>
+            Usamos estadísticas de uso anónimas y sin cookies (Umami), que no
+            incluyen nombres ni correos.
+          </li>
+          <li>
+            Usamos Google reCAPTCHA para proteger el sitio contra bots; se
+            aplican la{" "}
+            <a
+              href="https://policies.google.com/privacy"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={CLASES_ENLACE}
+            >
+              Política de Privacidad
+            </a>{" "}
+            y los{" "}
+            <a
+              href="https://policies.google.com/terms"
+              target="_blank"
+              rel="noopener noreferrer"
+              className={CLASES_ENLACE}
+            >
+              Términos del Servicio
+            </a>{" "}
+            de Google.
+          </li>
+        </ul>
+        <p className="mt-2">
+          Los detalles están en nuestra{" "}
+          <a
+            href={POLITICA_PRIVACIDAD_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={CLASES_ENLACE}
+          >
+            política de privacidad
+          </a>
+          .
+        </p>
+      </section>
+
       <p className="border-t border-borde pt-3 text-xs">
         Última actualización: {formatearFecha(FECHA_AVISO)}.
       </p>
@@ -167,19 +160,19 @@ export function ContenidoAviso() {
 }
 
 interface Props {
-  /** Texto del botón que abre el aviso. */
+  /** Texto del botón que abre los términos. */
   etiqueta?: string;
   /** Clases del botón (por defecto, estilo de enlace). */
   className?: string;
 }
 
 /**
- * Botón que abre el aviso de uso y privacidad en un `<dialog>` modal nativo:
+ * Botón que abre los términos de uso en un `<dialog>` modal nativo:
  * el navegador atrapa el foco y lo devuelve al botón al cerrar. Se cierra con
  * `Esc`, con los botones o haciendo clic fuera del panel.
  */
 export default function AvisoLegal({
-  etiqueta = "Aviso de uso y privacidad",
+  etiqueta = "Términos de uso",
   className = `cursor-pointer ${CLASES_ENLACE} rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-foco`,
 }: Props) {
   const dialogo = useRef<HTMLDialogElement>(null);
@@ -222,12 +215,12 @@ export default function AvisoLegal({
         <div className="flex max-h-[85vh] flex-col">
           <div className="flex items-center justify-between gap-4 border-b border-borde px-6 py-4">
             <h2 id={idTitulo} className="font-display text-xl font-semibold">
-              Aviso de uso y privacidad
+              Términos de uso
             </h2>
             <button
               type="button"
               onClick={cerrar}
-              aria-label="Cerrar aviso"
+              aria-label="Cerrar términos"
               className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-control text-texto-suave transition-colors hover:bg-superficie-suave hover:text-texto outline-none focus-visible:ring-2 focus-visible:ring-foco"
             >
               <span aria-hidden="true" className="text-2xl leading-none">

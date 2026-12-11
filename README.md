@@ -57,8 +57,19 @@ asignado.
 - **Límite por IP**: 5 sorteos enviados cada 15 minutos por defecto.
 - La API rechaza cuerpos de más de 32 KB, contenido que no sea JSON y
   solicitudes de otro origen.
-- **Aviso de uso y privacidad** en un modal (pie de página y junto al botón
-  de sortear). No se guardan datos y los logs no registran correos.
+- **Términos de uso** en un modal (pie de página y junto al botón de
+  sortear), con un resumen de privacidad. La política de privacidad completa
+  es común a todos los proyectos y vive en el blog
+  ([thetastydev.com/es/privacy/](https://thetastydev.com/es/privacy/)); el pie
+  la enlaza como "Privacidad". No se guardan datos y los logs no registran
+  correos.
+- **Analítica sin cookies** con [Umami Cloud](https://umami.is) (sin banner),
+  solo si se define `NEXT_PUBLIC_UMAMI_WEBSITE_ID`. Registra visitas en el
+  dominio de producción y dos eventos anónimos: `amigo-secreto:sorteo_enviado`
+  (número de participantes, tipo, cantidad de amigos y si hubo exclusiones) y
+  `amigo-secreto:sorteo_fallido` (código HTTP o `0` sin red). Nunca envía
+  nombres, correos, nombre del evento ni montos; el tipado de
+  `src/lib/analitica.ts` lo impide.
 
 ## Tecnología
 
@@ -67,6 +78,7 @@ asignado.
 - Sin base de datos
 - Envío de correos con nodemailer vía SMTP
 - Google reCAPTCHA v3
+- Umami Cloud (analítica sin cookies, opcional)
 
 ## Pruebas unitarias
 
@@ -123,8 +135,12 @@ La plantilla completa está en [`.env.example`](.env.example). Hay dos tipos:
 | `NEXT_PUBLIC_RECAPTCHA_SITE_KEY` | compilación | Clave pública de reCAPTCHA v3 |
 | `NEXT_PUBLIC_MAX_PARTICIPANTES` | compilación | Máximo de participantes, `20` por defecto |
 | `NEXT_PUBLIC_REPO_URL` | compilación | URL del código fuente (repo propio o subcarpeta de un monorepo); vacía = sin enlace |
-| `NEXT_PUBLIC_RESPONSABLE` | compilación | Responsable que figura en el aviso legal |
-| `NEXT_PUBLIC_CONTACTO_CORREO` | compilación | Correo de contacto del aviso legal |
+| `NEXT_PUBLIC_RESPONSABLE` | compilación | Responsable que figura en los términos de uso |
+| `NEXT_PUBLIC_CONTACTO_CORREO` | compilación | Correo de contacto de los términos de uso |
+| `NEXT_PUBLIC_UMAMI_WEBSITE_ID` | compilación | ID (UUID) del sitio en Umami; sin él no hay analítica |
+| `NEXT_PUBLIC_UMAMI_SCRIPT_URL` | compilación | Script de Umami (https), `https://cloud.umami.is/script.js` por defecto |
+| `NEXT_PUBLIC_UMAMI_DOMINIOS` | compilación | Dominios con analítica (separados por comas), `amigo-secreto.thetastydev.com` por defecto |
+| `NEXT_PUBLIC_POLITICA_PRIVACIDAD_URL` | compilación | Política de privacidad, `https://thetastydev.com/es/privacy/` por defecto |
 
 ## API
 
@@ -179,7 +195,8 @@ src/
 │       ├── sorteo/route.ts    # POST: controles, valida, sortea y envía correos
 │       └── salud/route.ts     # GET: monitoreo
 ├── components/                # Formulario, tabla, exclusiones, configuración,
-│                              # orquestador, aviso legal (modal) y pie
+│                              # orquestador, términos de uso (modal), pie
+│                              # y script de analítica (Umami)
 └── lib/
     ├── sorteo.ts              # Algoritmo de sorteo (flujo máximo, función pura)
     ├── validacion.ts          # Validación del cuerpo de la API y límites
@@ -188,6 +205,7 @@ src/
     ├── recaptcha.ts           # Verificación de reCAPTCHA (servidor)
     ├── recaptchaCliente.ts    # Carga del script y token (navegador)
     ├── limite.ts              # Límite de sorteos por IP (en memoria)
+    ├── analitica.ts           # Eventos de Umami (tipado sin datos personales)
     └── cabeceras.ts           # Cabeceras de seguridad HTTP (CSP, HSTS…)
 ```
 

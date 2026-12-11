@@ -8,6 +8,10 @@
 #                           NEXT_PUBLIC_RECAPTCHA_SITE_KEY (obligatoria)
 #                           NEXT_PUBLIC_MAX_PARTICIPANTES, NEXT_PUBLIC_REPO_URL,
 #                           NEXT_PUBLIC_RESPONSABLE, NEXT_PUBLIC_CONTACTO_CORREO (opcionales)
+#                           NEXT_PUBLIC_UMAMI_WEBSITE_ID (opcional; sin ella no hay
+#                           analítica), NEXT_PUBLIC_UMAMI_SCRIPT_URL,
+#                           NEXT_PUBLIC_UMAMI_DOMINIOS, NEXT_PUBLIC_POLITICA_PRIVACIDAD_URL
+#                           (opcionales, tienen valor por defecto)
 #   - amigo_secreto_ftp-hosting-prd : cuenta FTP dedicada (raíz = raíz de la app); FTP_HOST (hostname sin esquema, con certificado TLS válido),
 #                           FTP_USER, FTP_PASSWORD (secreto)
 #   - amigo-secreto-prd   : FTP_APP_PATH (raíz de la app VISTA DESDE LA CUENTA FTP; "/"

@@ -24,7 +24,9 @@ Estado: `[ ]` pendiente · `[x]` hecho · `[~]` en curso o por validar.
 | Máximo de participantes | **20** por defecto, parametrizable |
 | Repositorio | **Público**. La URL es parametrizable: puede ser un repo dedicado o una subcarpeta del repo de experimentos (`aprendiendo-vibe-coding-amigo-secreto`) |
 | SMTP | El servidor de correo del **mismo hosting** cPanel |
-| Aviso de uso y privacidad | **Botón en el footer** que abre un **modal** |
+| Términos de uso | **Botón en el footer** ("Términos de uso") que abre un **modal** con un resumen de privacidad (antes "Aviso de uso y privacidad") |
+| Política de privacidad | Vive **solo en el blog**: https://thetastydev.com/es/privacy/ (común a todos los proyectos); aquí solo se enlaza |
+| Analítica | **Umami Cloud**, sin cookies y sin banner, con el mismo website ID del blog (Umami separa por hostname). Eventos sin datos personales |
 | Node.js | **22.x**: 22.23.4 en el hosting y `22.x` en el pipeline (Next 16.4 exige ≥ 20.9) |
 | Servidor web | **LiteSpeed** emulando mod_passenger (no hay Passenger real; sin log de Passenger) |
 | Despliegue | **Pipeline de Azure DevOps** (`azure-pipelines.yml`) con flujo **zip + cron**: el pipeline deja `inbox/release.zip` por FTPS y un cron del hosting (`deploy/deploy.sh`) lo instala |
@@ -63,6 +65,10 @@ Hay dos tipos y **la diferencia importa**:
 | `NEXT_PUBLIC_REPO_URL` | compilación | no | URL del código fuente. Si no se define, el enlace no se muestra |
 | `NEXT_PUBLIC_CONTACTO_CORREO` | compilación | sí | Correo de contacto y de abuso que aparece en el aviso |
 | `NEXT_PUBLIC_RESPONSABLE` | compilación | sí | Nombre del responsable que aparece en el aviso (persona natural) |
+| `NEXT_PUBLIC_UMAMI_WEBSITE_ID` | compilación | no | ID (UUID) del sitio en Umami. Sin un UUID válido la analítica queda apagada (sin script ni orígenes de Umami en la CSP) |
+| `NEXT_PUBLIC_UMAMI_SCRIPT_URL` | compilación | no | Script de Umami (solo https), `https://cloud.umami.is/script.js` por defecto |
+| `NEXT_PUBLIC_UMAMI_DOMINIOS` | compilación | no | Dominios donde se registran visitas, separados por comas; `<subdominio>` de producción por defecto |
+| `NEXT_PUBLIC_POLITICA_PRIVACIDAD_URL` | compilación | no | Política de privacidad (solo https), `https://thetastydev.com/es/privacy/` por defecto (con barra final: sin ella el blog responde un 301) |
 
 - [x] **ENV-1** Crear `.env.example` con todas las variables (hoy no existe;
   su contenido quedó en `.env`). `.gitignore` ya excluye `.env*` y deja pasar
@@ -128,7 +134,7 @@ relay de spam y phishing, y pone en riesgo el dominio y la cuenta del hosting.
   del evento u organizador" y la línea "Si no reconoces este sorteo, ignora
   este correo".
 
-## 3. Aviso de uso y privacidad (modal en el footer)
+## 3. Términos de uso y privacidad (modal en el footer)
 
 Marco legal (Chile, verificado el 04-12-2026):
 
@@ -159,56 +165,69 @@ Marco legal (Chile, verificado el 04-12-2026):
 - [x] **AVI-4** Limpiar el `console.error` de `route.ts`: los errores de
   nodemailer suelen traer direcciones de correo y **los logs de Passenger sí
   se guardan**. Registrar solo un código o tipo de error.
+- [x] **AVI-5** El modal pasa a ser **"Términos de uso"** (botón del footer y
+  "Ver términos de uso" junto al botón de sortear) con una sección breve
+  **Privacidad** y el enlace a la política completa del blog
+  (`NEXT_PUBLIC_POLITICA_PRIVACIDAD_URL`). El footer suma el enlace
+  "Privacidad". `FECHA_AVISO` = 2026-12-11.
+- [x] **AVI-6** Analítica sin cookies con **Umami Cloud**
+  (`src/components/Analitica.tsx`, `src/lib/analitica.ts`): se activa con
+  `NEXT_PUBLIC_UMAMI_WEBSITE_ID` en el grupo `build-amigo-secreto`; solo
+  registra los dominios de producción, sin query string y respetando
+  "Do Not Track". Eventos `amigo-secreto:sorteo_enviado` (participantes, tipo,
+  cantidadAmigos, exclusiones) y `amigo-secreto:sorteo_fallido` (código HTTP,
+  0 si falla la red), nunca con datos personales. CSP ampliada solo con
+  analítica: `script-src` + `https://cloud.umami.is` y `connect-src` +
+  `https://*.umami.is https://*.umami.dev`.
+- [ ] **AVI-7** Tras desplegar con `NEXT_PUBLIC_UMAMI_WEBSITE_ID`, comprobar
+  en el panel de Umami que llegan visitas y eventos del `<subdominio>` y que
+  la consola del navegador no muestra bloqueos de la CSP.
 
-### Texto del aviso (versión 2, implementada)
+### Texto de los términos (versión 3, implementada)
 
-> **Aviso de uso y privacidad**
+La política de privacidad detallada ya no vive en este repositorio: es común a
+todos los proyectos y está en el blog (https://thetastydev.com/es/privacy/).
+El modal queda así:
+
+> **Términos de uso**
 >
 > **Quién ofrece este servicio.** Amigo Secreto es un proyecto personal sin
 > fines de lucro de Francisco Donoso (persona natural, Chile).
 > Contacto: contacto@thetastydev.com.
 >
-> **Qué datos se usan y para qué.** Solo los nombres y correos que ingresa la
-> persona organizadora, con un único fin: hacer el sorteo y enviar a cada
-> participante su asignación.
->
-> **No guardamos tus datos.** La información se procesa en memoria durante el
-> sorteo y se descarta al terminar. No hay base de datos, no se guardan copias
-> de los correos enviados ni se usan cookies propias, analítica o publicidad.
->
-> **Terceros que intervienen.**
-> - El servidor de correo del proveedor de hosting, que transporta los
->   mensajes.
-> - Google reCAPTCHA, que protege el sitio contra bots y procesa datos técnicos
->   del dispositivo y del navegador según la
->   [Política de Privacidad](https://policies.google.com/privacy) y los
->   [Términos del Servicio](https://policies.google.com/terms) de Google.
+> **Uso aceptable.** Está prohibido usar el servicio para enviar spam,
+> publicidad, contenido ofensivo o engañoso, o escribir a personas que no
+> participan en el sorteo. Hay límites de uso automáticos.
 >
 > **Responsabilidad de quien organiza.** Al usar el servicio declaras tener el
 > consentimiento de los participantes para usar sus nombres y correos en este
 > sorteo.
->
-> **Uso aceptable.** Está prohibido usar el servicio para enviar spam,
-> publicidad, contenido ofensivo o engañoso, o escribir a personas que no
-> participan en el sorteo. Hay límites de uso automáticos.
 >
 > **Sin garantías ni soporte.** El servicio se ofrece gratis y "tal cual", sin
 > garantía de disponibilidad, de entrega de correos ni de resultados, y sin
 > soporte. Si un envío falla, repite el sorteo: es posible que algunas personas
 > reciban más de un correo y vale el más reciente.
 >
-> **Tus derechos.** Como no se conservan datos, no hay información que
-> consultar, corregir o eliminar después del sorteo. Ante cualquier consulta,
-> escribe al correo de contacto.
->
 > **Código abierto.** El código fuente está disponible en `<NEXT_PUBLIC_REPO_URL>`
 > bajo licencia MIT.
+>
+> **Privacidad.**
+> - No guardamos los nombres ni los correos: se usan solo para hacer el sorteo
+>   y enviar las asignaciones, y se descartan al terminar.
+> - Usamos estadísticas de uso anónimas y sin cookies (Umami), que no incluyen
+>   nombres ni correos.
+> - Usamos Google reCAPTCHA para proteger el sitio contra bots; se aplican la
+>   [Política de Privacidad](https://policies.google.com/privacy) y los
+>   [Términos del Servicio](https://policies.google.com/terms) de Google.
+>
+> Los detalles están en nuestra
+> [política de privacidad](https://thetastydev.com/es/privacy/).
 
 El nombre y el correo vienen de `NEXT_PUBLIC_RESPONSABLE` y
 `NEXT_PUBLIC_CONTACTO_CORREO`; los valores de arriba son los de producción.
 
 Decisiones cerradas: dominio `thetastydev.com`, tono recomendado y fecha de
-"Última actualización" al pie del aviso (constante `FECHA_AVISO` en
+"Última actualización" al pie de los términos (constante `FECHA_AVISO` en
 `src/lib/configuracion.ts`: actualizarla cada vez que cambie el texto).
 El texto vive en `src/components/AvisoLegal.tsx`.
 
